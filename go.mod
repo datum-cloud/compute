@@ -14,7 +14,7 @@ require (
 	github.com/prometheus/client_golang v1.25.0
 	github.com/stretchr/testify v1.12.1
 	go.datum.net/network-services-operator v0.32.36
-	go.miloapis.com/locations v0.0.9
+	go.miloapis.com/locations v0.0.10
 	go.miloapis.com/milo v0.36.29
 	golang.org/x/crypto v0.59.0
 	golang.org/x/sync v0.25.0
