@@ -250,6 +250,7 @@ by a manifest carry forward too. Remove one explicitly with a trailing
 	_ = cmd.RegisterFlagCompletionFunc("location", util.CompletePlacementLocations)
 	_ = cmd.RegisterFlagCompletionFunc("location-selector", util.CompleteLocationSelector)
 	_ = cmd.RegisterFlagCompletionFunc("city", util.CompleteCityCodes)
+	_ = cmd.RegisterFlagCompletionFunc("runtime-class", util.CompleteRuntimeClasses)
 
 	// --port stays registered for one release so that using it produces the
 	// migration error rather than "unknown flag". It is hidden rather than
