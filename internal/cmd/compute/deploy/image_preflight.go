@@ -12,6 +12,7 @@ import (
 
 	computev1alpha "go.datum.net/compute/api/v1alpha"
 	"go.datum.net/compute/internal/cmd/compute/build"
+	"go.datum.net/compute/pkg/runtimeclass"
 )
 
 // isolationUnikernel is the RuntimeClass isolation boundary of unikernels,
@@ -45,7 +46,7 @@ func checkImageRuntimeIn(ctx context.Context, c client.Client, image, class stri
 	if err := c.List(ctx, &classes); err != nil {
 		return nil
 	}
-	selected := selectRuntimeClass(classes.Items, class)
+	selected := runtimeclass.Catalog(classes.Items).Resolve(class)
 	if selected == nil {
 		return nil
 	}
@@ -109,28 +110,16 @@ func planRuntimeClass(ctx context.Context, c client.Client, class string, creati
 	}
 	var classes computev1alpha.RuntimeClassList
 	if err := c.List(ctx, &classes); err == nil {
-		if selected := selectRuntimeClass(classes.Items, ""); selected != nil {
+		if selected := runtimeclass.Catalog(classes.Items).Default(); selected != nil {
 			return selected.Name + " (platform default)"
 		}
 	}
 	return "platform default"
 }
 
-// selectRuntimeClass returns the class named, or the catalog default when
-// none is, the way admission fills in an empty class.
-func selectRuntimeClass(classes []computev1alpha.RuntimeClass, name string) *computev1alpha.RuntimeClass {
-	for i := range classes {
-		c := &classes[i]
-		if c.Name == name || (name == "" && c.Spec.Default) {
-			return c
-		}
-	}
-	return nil
-}
-
 func classWithBoundary(classes []computev1alpha.RuntimeClass, match func(string) bool) string {
 	for _, c := range classes {
-		if match(c.Spec.Isolation.Boundary) {
+		if runtimeclass.SupersededBy(&c) == "" && match(c.Spec.Isolation.Boundary) {
 			return c.Name
 		}
 	}

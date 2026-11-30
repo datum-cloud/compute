@@ -27,6 +27,7 @@ import (
 
 	computev1alpha "go.datum.net/compute/api/v1alpha"
 	"go.datum.net/compute/internal/cmd/compute/util"
+	"go.datum.net/compute/pkg/runtimeclass"
 )
 
 const (
@@ -445,13 +446,11 @@ func isolationOf(ctx context.Context, kube client.Client, wl *computev1alpha.Wor
 	if err := kube.List(ctx, &classes); err != nil {
 		return ""
 	}
-	name := wl.Spec.Template.Spec.Runtime.Class
-	for _, c := range classes.Items {
-		if c.Name == name || (name == "" && c.Spec.Default) {
-			return c.Spec.Isolation.Boundary
-		}
+	class := runtimeclass.Catalog(classes.Items).Resolve(wl.Spec.Template.Spec.Runtime.Class)
+	if class == nil {
+		return ""
 	}
-	return ""
+	return class.Spec.Isolation.Boundary
 }
 
 func narrowToGeneration(ctx context.Context, q logsapi.Querier, sel *logql.Selector, previous bool, w window, p *printer) error {
