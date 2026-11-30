@@ -27,6 +27,11 @@ func class(name string, isDefault bool) computev1alpha.RuntimeClass {
 	}
 }
 
+func supersededBy(c computev1alpha.RuntimeClass, replacement string) computev1alpha.RuntimeClass {
+	c.Annotations = map[string]string{computev1alpha.RuntimeClassSupersededByAnnotation: replacement}
+	return c
+}
+
 func TestCatalogFind(t *testing.T) {
 	catalog := Catalog{class(testClassAzurite, true), class(testClassBasalt, false)}
 
@@ -70,6 +75,14 @@ func TestCatalogDefault(t *testing.T) {
 		"an empty catalog": {
 			want: "",
 		},
+		"a superseded class and its replacement both mark themselves": {
+			catalog: Catalog{supersededBy(class(testClassAzurite, true), testClassBasalt), class(testClassBasalt, true)},
+			want:    testClassBasalt,
+		},
+		"only a superseded class marks itself": {
+			catalog: Catalog{supersededBy(class(testClassAzurite, true), testClassBasalt), class(testClassBasalt, false)},
+			want:    "",
+		},
 	}
 
 	for name, tc := range cases {
@@ -91,6 +104,59 @@ func TestCatalogNames(t *testing.T) {
 	names := catalog.Names()
 	if len(names) != 2 || names[0] != testClassAzurite || names[1] != testClassBasalt {
 		t.Errorf("Names() = %v, want the published classes in sorted order", names)
+	}
+}
+
+func TestCatalogResolve(t *testing.T) {
+	catalog := Catalog{class(testClassAzurite, true), class(testClassBasalt, false)}
+
+	cases := map[string]struct {
+		name string
+		want string
+	}{
+		"no name gets the default": {name: "", want: testClassAzurite},
+		"a published name":         {name: testClassBasalt, want: testClassBasalt},
+		"a name the catalog lacks": {name: testClassCitrine, want: ""},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			got := ""
+			if resolved := catalog.Resolve(tc.name); resolved != nil {
+				got = resolved.Name
+			}
+			if got != tc.want {
+				t.Errorf("Resolve(%q) = %q, want %q", tc.name, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestCatalogOffered(t *testing.T) {
+	catalog := Catalog{
+		class(testClassCitrine, false),
+		supersededBy(class(testClassAzurite, true), testClassCitrine),
+		class(testClassBasalt, true),
+	}
+
+	names := catalog.Offered()
+	if len(names) != 2 || names[0] != testClassBasalt || names[1] != testClassCitrine {
+		t.Errorf("Offered() = %v, want the classes that aren't superseded, in sorted order", names)
+	}
+}
+
+func TestSupersededBy(t *testing.T) {
+	superseded := supersededBy(class(testClassAzurite, false), testClassBasalt)
+	current := class(testClassBasalt, false)
+
+	if got := SupersededBy(&superseded); got != testClassBasalt {
+		t.Errorf("SupersededBy(azurite) = %q, want %q", got, testClassBasalt)
+	}
+	if got := SupersededBy(&current); got != "" {
+		t.Errorf("SupersededBy(basalt) = %q, want empty", got)
+	}
+	if got := SupersededBy(nil); got != "" {
+		t.Errorf("SupersededBy(nil) = %q, want empty", got)
 	}
 }
 
