@@ -3,6 +3,7 @@ package webhook
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	admissionv1 "k8s.io/api/admission/v1"
 	"k8s.io/apimachinery/pkg/api/errors"
@@ -185,7 +186,10 @@ func (r *workloadWebhook) ValidateCreate(ctx context.Context, workload *computev
 		return nil, errors.NewInvalid(workload.GroupVersionKind().GroupKind(), workload.Name, errs)
 	}
 
-	return workloadInstanceTypeWarnings(true, workload, instanceTypes), nil
+	return slices.Concat(
+		workloadInstanceTypeWarnings(true, workload, instanceTypes),
+		supersededRuntimeClassWarnings(workload, runtimeClasses),
+	), nil
 }
 
 func (r *workloadWebhook) ValidateUpdate(ctx context.Context, oldWorkload *computev1alpha.Workload, newWorkload *computev1alpha.Workload) (admission.Warnings, error) {
@@ -416,6 +420,18 @@ func (r *workloadWebhook) instanceTypeCatalogWhenEnabled(ctx context.Context) (i
 		return nil, nil
 	}
 	return r.instanceTypeCatalog(ctx)
+}
+
+// supersededRuntimeClassWarnings warns when a new workload names a superseded
+// class. The class still works, so the workload is admitted. Only create calls
+// this, because the class can't change afterwards.
+func supersededRuntimeClassWarnings(workload *computev1alpha.Workload, catalog runtimeclass.Catalog) admission.Warnings {
+	name := workload.Spec.Template.Spec.Runtime.Class
+	replacement := runtimeclass.SupersededBy(catalog.Find(name))
+	if replacement == "" {
+		return nil
+	}
+	return admission.Warnings{fmt.Sprintf("runtime class %q is superseded by %q; use %q for new workloads", name, replacement, replacement)}
 }
 
 const warningNoInstanceTypeSelected = "no instance type selected; the workload will run on the platform's default instance type"

@@ -618,6 +618,33 @@ func TestWorkloadInstanceTypeWarnings(t *testing.T) {
 	}
 }
 
+func TestSupersededRuntimeClassWarnings(t *testing.T) {
+	superseded := runtimeClass(testClassAzurite, false)
+	superseded.Annotations = map[string]string{computev1alpha.RuntimeClassSupersededByAnnotation: testClassBasalt}
+	catalog := runtimeclass.Catalog{superseded, runtimeClass(testClassBasalt, false)}
+
+	cases := map[string]struct {
+		class string
+		want  admission.Warnings
+	}{
+		"a superseded class":         {class: testClassAzurite, want: admission.Warnings{`runtime class "azurite" is superseded by "basalt"; use "basalt" for new workloads`}},
+		"a current class":            {class: testClassBasalt},
+		"a class not in the catalog": {class: testClassCitrine},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			workload := &computev1alpha.Workload{}
+			workload.Spec.Template.Spec.Runtime.Class = tc.class
+
+			got := supersededRuntimeClassWarnings(workload, catalog)
+			if diff := cmp.Diff(tc.want, got); diff != "" {
+				t.Errorf("warnings diff (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
 // TestWorkloadInstanceTypeWarnings_GateOff verifies that nothing is announced
 // while instance type selection is disabled, even for an omitted type on create
 // or a type some stale catalog would call deprecated.
