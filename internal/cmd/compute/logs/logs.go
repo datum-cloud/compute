@@ -417,14 +417,15 @@ func requireWorkload(ctx context.Context, e env, workload string, end time.Time)
 func checkFilters(ctx context.Context, kube client.Client, wl *computev1alpha.Workload, workload string, instances []string, opts *options) error {
 	if wl != nil && opts.container != "" {
 		containers := containersOf(wl)
-		switch {
-		case containers == nil:
+		if containers == nil {
 			return fmt.Errorf("--container: workload %q runs as a VM, which has no containers", workload)
+		}
 		// A unikernel runs its containers as one image, so its logs carry no
 		// container name.
-		case isolationOf(ctx, kube, wl) == isolationUnikernel:
-			return fmt.Errorf("--container: workload %q runs as a unikernel, so its logs aren't split by container", workload)
-		case !slices.Contains(containers, opts.container):
+		if class := classOf(ctx, kube, wl); class != nil && class.Spec.Isolation.Boundary == isolationUnikernel {
+			return fmt.Errorf("--container: workload %q uses runtime class %q, whose logs aren't split by container", workload, class.Name)
+		}
+		if !slices.Contains(containers, opts.container) {
 			return fmt.Errorf("--container: workload %q has no container %q (it has %s)", workload, opts.container, strings.Join(containers, ", "))
 		}
 	}
@@ -439,18 +440,13 @@ func checkFilters(ctx context.Context, kube client.Client, wl *computev1alpha.Wo
 	return nil
 }
 
-// isolationOf returns the isolation boundary of the workload's runtime class,
-// or "" if it can't be read.
-func isolationOf(ctx context.Context, kube client.Client, wl *computev1alpha.Workload) string {
+// classOf returns the workload's runtime class, or nil if it can't be read.
+func classOf(ctx context.Context, kube client.Client, wl *computev1alpha.Workload) *computev1alpha.RuntimeClass {
 	var classes computev1alpha.RuntimeClassList
 	if err := kube.List(ctx, &classes); err != nil {
-		return ""
+		return nil
 	}
-	class := runtimeclass.Catalog(classes.Items).Resolve(wl.Spec.Template.Spec.Runtime.Class)
-	if class == nil {
-		return ""
-	}
-	return class.Spec.Isolation.Boundary
+	return runtimeclass.Catalog(classes.Items).Resolve(wl.Spec.Template.Spec.Runtime.Class)
 }
 
 func narrowToGeneration(ctx context.Context, q logsapi.Querier, sel *logql.Selector, previous bool, w window, p *printer) error {
