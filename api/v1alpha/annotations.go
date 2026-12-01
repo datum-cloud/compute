@@ -122,4 +122,9 @@ const (
 	// cell the session was delivered to. The session controller sets it at
 	// delivery.
 	InstanceConsoleSessionLocationAnnotation = AnnotationNamespace + "/location"
+
+	// RuntimeClassSupersededByAnnotation names the class that replaces this
+	// one. A superseded class keeps working for workloads that use it, but it
+	// is no longer offered or used as the default.
+	RuntimeClassSupersededByAnnotation = AnnotationNamespace + "/superseded-by"
 )

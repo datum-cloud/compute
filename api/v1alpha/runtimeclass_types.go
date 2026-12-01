@@ -400,7 +400,8 @@ type RuntimeClassSpec struct {
 	// Admission stamps the default onto a workload and never resolves it at
 	// read time. Moving the marker changes what new workloads get and leaves
 	// running ones in the tier, cost, and startup profile they were created
-	// with. At most one class in the catalog may set it.
+	// with. At most one class in the catalog may set it, not counting classes
+	// annotated as superseded, which are never the default.
 	//
 	// +kubebuilder:validation:Optional
 	Default bool `json:"default,omitempty"`

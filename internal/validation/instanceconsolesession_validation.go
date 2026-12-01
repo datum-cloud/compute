@@ -91,10 +91,7 @@ func validateSessionRuntimeClass(
 		className = instance.Labels[computev1alpha.RuntimeClassLabel]
 	}
 
-	class := catalog.Find(className)
-	if className == "" {
-		class = catalog.Default()
-	}
+	class := catalog.Resolve(className)
 
 	capabilities := runtimeclass.CapabilitiesFrom(class)
 	if capabilities.Class == "" {

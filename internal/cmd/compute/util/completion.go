@@ -12,6 +12,7 @@ import (
 
 	computev1alpha "go.datum.net/compute/api/v1alpha"
 	"go.datum.net/compute/internal/locations"
+	"go.datum.net/compute/pkg/runtimeclass"
 	"go.datum.net/datumctl/plugin"
 	locationsv1alpha1 "go.miloapis.com/locations/api/v1alpha1"
 )
@@ -203,6 +204,20 @@ func projectedLocations(cmd *cobra.Command) (locationsv1alpha1.LocationList, boo
 		return locationsv1alpha1.LocationList{}, false
 	}
 	return list, true
+}
+
+// CompleteRuntimeClasses completes --runtime-class with the classes the project
+// offers. Superseded classes still work but aren't offered.
+func CompleteRuntimeClasses(cmd *cobra.Command, _ []string, _ string) ([]string, cobra.ShellCompDirective) {
+	c, err := NewClient(ProjectFromCmd(cmd))
+	if err != nil {
+		return nil, cobra.ShellCompDirectiveNoFileComp
+	}
+	var list computev1alpha.RuntimeClassList
+	if err := c.List(context.Background(), &list); err != nil {
+		return nil, cobra.ShellCompDirectiveNoFileComp
+	}
+	return runtimeclass.Catalog(list.Items).Offered(), cobra.ShellCompDirectiveNoFileComp
 }
 
 // CompleteOutputFormats returns a ValidArgsFunction that completes -o/--output

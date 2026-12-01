@@ -64,7 +64,7 @@ func validateRuntimeClassSelection(
 	}
 
 	catalog := opts.RuntimeClasses
-	offered := catalog.Names()
+	offered := catalog.Offered()
 
 	// The mutating webhook stamps the catalog's default class. An empty value
 	// here means the catalog publishes no default, so the instance has no

@@ -3,7 +3,7 @@
 package runtimeclass
 
 import (
-	"sort"
+	"slices"
 
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -29,6 +29,15 @@ func (c Catalog) Find(name string) *computev1alpha.RuntimeClass {
 	return nil
 }
 
+// Resolve returns the class an instance naming this class runs in: the default
+// when the name is empty, otherwise the class with that name.
+func (c Catalog) Resolve(name string) *computev1alpha.RuntimeClass {
+	if name == "" {
+		return c.Default()
+	}
+	return c.Find(name)
+}
+
 // Default returns the class an instance runs in when it selects none. It
 // returns nil when the catalog does not mark exactly one class as the default.
 //
@@ -38,10 +47,12 @@ func (c Catalog) Find(name string) *computev1alpha.RuntimeClass {
 // would place new workloads in a tier with different isolation, startup time,
 // and cost, so Default returns nil and the caller asks the customer to choose
 // from the published names.
+//
+// A superseded class is never the default, even when it's marked as one.
 func (c Catalog) Default() *computev1alpha.RuntimeClass {
 	var marked *computev1alpha.RuntimeClass
 	for i := range c {
-		if !c[i].Spec.Default {
+		if !c[i].Spec.Default || SupersededBy(&c[i]) != "" {
 			continue
 		}
 		if marked != nil {
@@ -60,8 +71,30 @@ func (c Catalog) Names() []string {
 	for i := range c {
 		names = append(names, c[i].Name)
 	}
-	sort.Strings(names)
+	slices.Sort(names)
 	return names
+}
+
+// Offered returns the names a customer should choose from, in sorted order.
+// Superseded classes still work but aren't offered.
+func (c Catalog) Offered() []string {
+	var names []string
+	for i := range c {
+		if SupersededBy(&c[i]) == "" {
+			names = append(names, c[i].Name)
+		}
+	}
+	slices.Sort(names)
+	return names
+}
+
+// SupersededBy returns the name of the class that replaces this one, or ""
+// when nothing does.
+func SupersededBy(class *computev1alpha.RuntimeClass) string {
+	if class == nil {
+		return ""
+	}
+	return class.Annotations[computev1alpha.RuntimeClassSupersededByAnnotation]
 }
 
 // ClaimedBy returns the classes a controller implements. A provider calls

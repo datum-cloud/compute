@@ -232,6 +232,28 @@ func TestCheckManifestImages(t *testing.T) {
 	}
 }
 
+// TestSupersededRuntimeClass checks that a superseded class is neither the
+// plan's default nor a suggestion, even when it lists first.
+func TestSupersededRuntimeClass(t *testing.T) {
+	bar := runtimeClass("bar", "unikernel", true)
+	bar.Annotations = map[string]string{computev1alpha.RuntimeClassSupersededByAnnotation: "foo"}
+	kube := newFakeClient(t,
+		bar,
+		runtimeClass("foo", "unikernel", true),
+		runtimeClass(classGeneralPurpose, "virtual-machine", false),
+	)
+
+	if got := planRuntimeClass(context.Background(), kube, "", true); got != "foo (platform default)" {
+		t.Errorf("planRuntimeClass() = %q, want the replacement as the default", got)
+	}
+
+	lookup := func(context.Context, string) ([]string, error) { return []string{platformCompute}, nil }
+	err := checkImageRuntime(context.Background(), kube, "ghcr.io/acme/api:1", classGeneralPurpose, lookup)
+	if err == nil || !strings.Contains(err.Error(), "--runtime-class=foo") {
+		t.Errorf("checkImageRuntime() = %v, want it to suggest --runtime-class=foo", err)
+	}
+}
+
 func TestPlanRuntimeClass(t *testing.T) {
 	catalog := newFakeClient(t,
 		runtimeClass(classGeneralPurpose, "virtual-machine", false),
