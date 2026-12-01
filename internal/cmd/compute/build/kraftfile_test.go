@@ -7,24 +7,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
-
-func TestFindKraftfileLocatesDefaultName(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "Kraftfile")
-	if err := os.WriteFile(path, []byte("spec: v0.7\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if got := FindKraftfile(dir); got != path {
-		t.Fatalf("expected %q, got %q", path, got)
-	}
-}
-
-func TestFindKraftfileReturnsEmptyWhenAbsent(t *testing.T) {
-	if got := FindKraftfile(t.TempDir()); got != "" {
-		t.Fatalf("expected no Kraftfile, got %q", got)
-	}
-}
 
 func TestRunKraftBuildPromptsToInstallWhenMissing(t *testing.T) {
 	// Force exec.LookPath("unikraft") to fail regardless of the host environment.
@@ -38,12 +24,11 @@ func TestRunKraftBuildPromptsToInstallWhenMissing(t *testing.T) {
 	opts := &Options{ContextDir: dir, Kraftfile: kraftfilePath}
 
 	err := runKraftBuild(context.Background(), opts)
-	if err == nil {
-		t.Fatal("expected an error when unikraft is not installed")
-	}
-	if !strings.Contains(err.Error(), "building from a Kraftfile needs the unikraft CLI, which isn't installed.") {
-		t.Fatalf("expected an install prompt, got: %v", err)
-	}
+	require.Error(t, err)
+	assert.ErrorContains(t, err, "building from a Kraftfile needs the unikraft CLI, which isn't installed.\n\n")
+	assert.ErrorContains(t, err, "datumctl compute build --analyze "+dir+"\n\n")
+	assert.ErrorContains(t, err, "Building from a Kraftfile is deprecated")
+	assert.ErrorContains(t, err, "run this command again.")
 }
 
 // TestRunKraftBuildRejectsNonStandardKraftfileName documents a real
@@ -116,7 +101,7 @@ func TestRunMissingDockerfile(t *testing.T) {
 		{
 			name:  "Kraftfile only",
 			files: []string{"Kraftfile"},
-			want:  []string{"there's no Dockerfile in ", "To build from the Kraftfile there, add --kraftfile "},
+			want:  []string{"there's no Dockerfile in ", "Add a Dockerfile, or use -f to point to one."},
 		},
 		{
 			name: "empty folder",
@@ -137,6 +122,7 @@ func TestRunMissingDockerfile(t *testing.T) {
 				t.Fatal("expected an error")
 			}
 			assertContains(t, err.Error(), tt.want...)
+			assert.NotContains(t, err.Error(), "--kraftfile")
 		})
 	}
 }
@@ -151,7 +137,7 @@ func TestRunMissingDockerfileInCurrentFolder(t *testing.T) {
 		t.Fatal("expected an error")
 	}
 	assertContains(t, err.Error(),
-		"there's no Dockerfile in this folder.\n\nTo build from the Kraftfile here, add --kraftfile Kraftfile.")
+		"there's no Dockerfile in this folder.\n\nAdd a Dockerfile, or use -f to point to one.")
 }
 
 func TestRunRejectsKraftfileWithFile(t *testing.T) {
@@ -165,19 +151,5 @@ func TestRunRejectsKraftfileWithFile(t *testing.T) {
 	})
 	if err == nil || !strings.Contains(err.Error(), "--kraftfile and --file can't be used together.") {
 		t.Fatalf("expected a conflicting flags error, got: %v", err)
-	}
-}
-
-func TestHasDockerfile(t *testing.T) {
-	for name, files := range map[string][]string{
-		testDockerfile:     {testDockerfile},
-		"Dockerfile.datum": {"Dockerfile.datum"},
-		"none":             {"Kraftfile"},
-	} {
-		dir := t.TempDir()
-		writeFiles(t, dir, files...)
-		if got, want := HasDockerfile(dir, testDockerfile), name != "none"; got != want {
-			t.Errorf("%s: HasDockerfile = %v, want %v", name, got, want)
-		}
 	}
 }

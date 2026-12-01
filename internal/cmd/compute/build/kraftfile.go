@@ -22,18 +22,6 @@ var kraftfileNames = []string{
 
 const kraftfileName = "Kraftfile"
 
-// FindKraftfile returns the path of the first Kraftfile found in dir, or ""
-// if none exist. Builds only use one when it's passed with --kraftfile.
-func FindKraftfile(dir string) string {
-	for _, name := range kraftfileNames {
-		p := filepath.Join(dir, name)
-		if _, err := os.Stat(p); err == nil {
-			return p
-		}
-	}
-	return ""
-}
-
 // runKraftBuild delegates the entire build to unikraft's own CLI
 // (https://github.com/unikraft/cli) for --kraftfile, instead of
 // reimplementing Kraftfile semantics (rootfs source/format, cmd, ...) here.
@@ -55,9 +43,13 @@ func runKraftBuild(ctx context.Context, opts *Options) error {
 
 	unikraftPath, err := exec.LookPath("unikraft")
 	if err != nil {
+		where, arg := contextNames(opts.ContextDir)
 		return &userError{message: paragraphs(
 			"building from a Kraftfile needs the unikraft CLI, which isn't installed.",
-			"Install it from https://github.com/unikraft/cli, then run this command again.",
+			fmt.Sprintf("datumctl compute build creates an image for the MicroVM runtime from the same Dockerfile you'd use for a container. "+
+				"Add a Dockerfile to %s, then build it and check it for MicroVM compatibility:\n  datumctl compute build --analyze %s", where, arg),
+			"Building from a Kraftfile is deprecated and will be removed in a future release. "+
+				"Until then, install the unikraft CLI from https://github.com/unikraft/cli and run this command again.",
 		)}
 	}
 
@@ -82,36 +74,31 @@ func runKraftBuild(ctx context.Context, opts *Options) error {
 	return nil
 }
 
-// HasDockerfile reports whether a build of dir without -f would find a
-// Dockerfile, given its default name.
-func HasDockerfile(dir, dockerfile string) bool {
-	path, err := resolveDockerfilePath(dir, dockerfile, false)
-	if err != nil {
-		return false
-	}
-	_, err = os.Stat(path)
-	return err == nil
-}
-
-func missingDockerfileError(opts *Options, kraftfile string) error {
+func missingDockerfileError(opts *Options) error {
 	if opts.DockerfileExplicit {
 		return &userError{message: paragraphs(
 			fmt.Sprintf("there's no Dockerfile at %s.", displayPath(opts.Dockerfile)),
 			"Check the path you passed to -f.",
 		)}
 	}
-	where, here := "this folder", "here"
-	if cwd, err := os.Getwd(); err != nil || cwd != opts.ContextDir {
-		where, here = displayPath(opts.ContextDir), "there"
-		if !filepath.IsAbs(where) {
-			where = "./" + where
-		}
+	where, _ := contextNames(opts.ContextDir)
+	return &userError{message: paragraphs(
+		fmt.Sprintf("there's no Dockerfile in %s.", where),
+		"Add a Dockerfile, or use -f to point to one.",
+	)}
+}
+
+// contextNames returns how a message names the build context dir, and how a
+// command passes it.
+func contextNames(dir string) (where, arg string) {
+	if cwd, err := os.Getwd(); err == nil && cwd == dir {
+		return "this folder", "."
 	}
-	next := "Add a Dockerfile, or use -f to point to one."
-	if kraftfile != "" {
-		next = fmt.Sprintf("To build from the %s %s, add --kraftfile %s.", filepath.Base(kraftfile), here, displayPath(kraftfile))
+	arg = displayPath(dir)
+	if !filepath.IsAbs(arg) {
+		arg = "./" + arg
 	}
-	return &userError{message: paragraphs(fmt.Sprintf("there's no Dockerfile in %s.", where), next)}
+	return arg, arg
 }
 
 // formatCommand renders path and args as a copy-pasteable shell command,

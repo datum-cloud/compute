@@ -76,11 +76,7 @@ Builds run on BuildKit. By default, build uses the BuildKit built into your
 container engine (Docker Desktop, OrbStack, Colima, Docker Engine, ...), honoring
 DOCKER_HOST and DOCKER_CONTEXT the same way the docker CLI does. Use
 --buildkit-host (or BUILDKIT_HOST) to build with a different BuildKit, such as a
-buildx builder (docker-container://NAME) or a remote one (tcp://HOST:PORT).
-
-Advanced users can pass a Kraftfile with --kraftfile to delegate the entire
-build to the unikraft CLI instead, which must be installed separately. A
-Kraftfile is only used when passed this way. Most projects do not need one.`,
+buildx builder (docker-container://NAME) or a remote one (tcp://HOST:PORT).`,
 		Example: `
 # Check that the current Dockerfile builds for Compute
 datumctl compute build .
@@ -108,9 +104,6 @@ datumctl compute build --analyze .
 
 # Build with a specific BuildKit
 datumctl compute build --buildkit-host docker-container://buildx_buildkit_default .
-
-# Advanced: delegate to unikraft build using an existing Kraftfile
-datumctl compute build --kraftfile ./Kraftfile .
 `,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) > 0 {
@@ -132,6 +125,9 @@ datumctl compute build --kraftfile ./Kraftfile .
 	cmd.Flags().StringVarP(&opts.Output, "output", "o", "", "Output destination: registry ref, .tar OCI archive, or local OCI layout directory")
 	cmd.Flags().BoolVar(&opts.Push, "push", false, "Push registry output without confirmation")
 	cmd.Flags().BoolVarP(&opts.Verbose, "verbose", "v", false, "Show detailed analysis progress instead of a spinner")
+	// Deprecated, which also hides it, so agents reading the help don't take the
+	// unikraft CLI for part of the normal flow. It still works when passed.
+	_ = cmd.Flags().MarkDeprecated("kraftfile", "use a Dockerfile instead")
 
 	cmd.AddCommand(inspectCommand())
 
