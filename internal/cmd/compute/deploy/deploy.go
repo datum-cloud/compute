@@ -140,8 +140,8 @@ publishes the workload. Later deploys keep it on until --http2=false.
 Use --runtime-class to choose the tier the workload's Instances run in, such as
 general-purpose or microvm. A new workload without --runtime-class runs in
 the class the platform marks as its default, which the plan names before
-anything is written. The microvm class boots only Compute images built with
-'datumctl compute build'; run a standard container image with
+anything is written. The microvm class boots only images built with
+'datumctl compute build'; run any other container image with
 --runtime-class=general-purpose. A workload keeps its runtime class for its
 whole life: omitting --runtime-class on an existing workload keeps its class,
 and naming a different one is refused. To change tiers, destroy the workload

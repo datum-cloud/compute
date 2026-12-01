@@ -57,7 +57,7 @@ func TestCheckImageRuntime(t *testing.T) {
 			name:      "Compute image into a container class is refused",
 			class:     classGeneralPurpose,
 			platforms: []string{platformCompute},
-			wantErr:   []string{image, "Compute image", classGeneralPurpose, "--runtime-class=" + classUnikernel},
+			wantErr:   []string{image, "built for the MicroVM runtime", classGeneralPurpose, "--runtime-class=" + classUnikernel},
 		},
 		{
 			name:      "no class checks against the catalog default",
@@ -188,7 +188,7 @@ func TestCheckManifestImages(t *testing.T) {
 			name:     "an update with no class is checked against the workload's class",
 			manifest: manifestWorkload("", computeImage),
 			existing: manifestWorkload(classGeneralPurpose, containerImage),
-			wantErr:  []string{computeImage, "Compute image", classGeneralPurpose, "spec.template.spec.runtime.class: " + classUnikernel},
+			wantErr:  []string{computeImage, "built for the MicroVM runtime", classGeneralPurpose, "spec.template.spec.runtime.class: " + classUnikernel},
 		},
 		{
 			name:     "Compute image in the unikernel class proceeds",
