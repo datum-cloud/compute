@@ -226,7 +226,7 @@ func TestExecute(t *testing.T) {
 		},
 		{name: "typo", workload: "nope", wantErr: `workload "nope" not found`},
 		{name: "container on a VM workload", workload: testVMWorkload, opts: options{container: testContainer}, wantErr: "runs as a VM"},
-		{name: "container on a unikernel workload", workload: "uk", opts: options{container: testContainer}, wantErr: "runs as a unikernel"},
+		{name: "container on a unikernel workload", workload: "uk", opts: options{container: testContainer}, wantErr: `uses runtime class "tiny", whose logs aren't split by container`},
 		{name: "unknown container", workload: "api", opts: options{container: "db"}, wantErr: `no container "db" (it has app, sidecar)`},
 		{
 			name:     "instance outside the location",

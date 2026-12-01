@@ -138,10 +138,10 @@ reaches it as HTTP/2, even if the client used HTTP/1.1. Like --http-port, it
 publishes the workload. Later deploys keep it on until --http2=false.
 
 Use --runtime-class to choose the tier the workload's Instances run in, such as
-general-purpose or unikernel. A new workload without --runtime-class runs in
+general-purpose or microvm. A new workload without --runtime-class runs in
 the class the platform marks as its default, which the plan names before
-anything is written. A unikernel class boots only Compute images built with
-'datumctl compute build'; run a standard container image with
+anything is written. The microvm class boots only images built with
+'datumctl compute build'; run any other container image with
 --runtime-class=general-purpose. A workload keeps its runtime class for its
 whole life: omitting --runtime-class on an existing workload keeps its class,
 and naming a different one is refused. To change tiers, destroy the workload
@@ -230,7 +230,7 @@ by a manifest carry forward too. Remove one explicitly with a trailing
 	cmd.Flags().StringVar(&opts.build, "build", "", "Build and push the image from this directory before deploying (default \".\" if given with no value)")
 	cmd.Flags().Lookup("build").NoOptDefVal = "."
 	cmd.Flags().StringVar(&opts.instanceType, "instance-type", "datumcloud-d1-standard-2", "Instance type (e.g. datumcloud-d1-standard-2)")
-	cmd.Flags().StringVar(&opts.runtimeClass, "runtime-class", "", "Runtime class the workload's Instances run in (e.g. general-purpose, unikernel); defaults to the class the platform marks as default, which the plan names, and cannot be changed after the workload is created")
+	cmd.Flags().StringVar(&opts.runtimeClass, "runtime-class", "", "Runtime class the workload's Instances run in (e.g. general-purpose, microvm); defaults to the class the platform marks as default, which the plan names, and cannot be changed after the workload is created")
 	cmd.Flags().StringVar(&opts.network, "network", "", "Network a new workload's Instances attach to (default \"default\"); cannot be changed after the workload is created")
 	cmd.Flags().StringSliceVar(&opts.locations, "location", nil, "One or more locations to deploy to (e.g. us-east-1,eu-west-1)")
 	cmd.Flags().StringVar(&opts.locationSelector, "location-selector", "", "Select every location whose topology matches a label selector (e.g. 'topology.datum.net/city-code=DFW' or 'topology.datum.net/region in (us-east-1,eu-west-1)')")

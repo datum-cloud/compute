@@ -382,8 +382,7 @@ type RuntimeClassSpec struct {
 	// +kubebuilder:validation:Required
 	ControllerName RuntimeClassControllerName `json:"controllerName"`
 
-	// The name to show a customer choosing a tier, for example "Unikernel fast
-	// path".
+	// The name to show a customer choosing a tier, for example "MicroVM".
 	//
 	// +kubebuilder:validation:MaxLength=64
 	// +kubebuilder:validation:Optional

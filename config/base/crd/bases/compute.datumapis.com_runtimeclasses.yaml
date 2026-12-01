@@ -333,9 +333,8 @@ spec:
                 maxLength: 1024
                 type: string
               displayName:
-                description: |-
-                  The name to show a customer choosing a tier, for example "Unikernel fast
-                  path".
+                description: The name to show a customer choosing a tier, for example
+                  "MicroVM".
                 maxLength: 64
                 type: string
               isolation:

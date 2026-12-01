@@ -60,8 +60,8 @@ func checkImageRuntimeIn(ctx context.Context, c client.Client, image, class stri
 	unikernel := selected.Spec.Isolation.Boundary == isolationUnikernel
 	switch {
 	case unikernel && !hasCompute:
-		msg := fmt.Sprintf("image %q is a container image (%s), not a Compute image, so the %q runtime class cannot boot it.\n\n"+
-			"Build it for Compute and deploy the result:\n"+
+		msg := fmt.Sprintf("image %q is a container image (%s), and the %q runtime class only boots images built for the MicroVM runtime.\n\n"+
+			"Build it for the MicroVM runtime and deploy the result:\n"+
 			"  datumctl compute build --push --output <ref> .\n"+
 			"  datumctl compute deploy ... --image <ref>\n",
 			image, strings.Join(got, ", "), selected.Name)
@@ -70,7 +70,7 @@ func checkImageRuntimeIn(ctx context.Context, c client.Client, image, class stri
 		}
 		return fmt.Errorf("%s", strings.TrimSpace(msg))
 	case !unikernel && !hasContainer:
-		msg := fmt.Sprintf("image %q is a Compute image (%s), which the %q runtime class cannot run as a container.",
+		msg := fmt.Sprintf("image %q is built for the MicroVM runtime (%s), so the %q runtime class cannot run it as a container.",
 			image, strings.Join(got, ", "), selected.Name)
 		if alt := classWithBoundary(classes.Items, func(b string) bool { return b == isolationUnikernel }); alt != "" {
 			msg += "\n\nDeploy it with " + hint(alt)
