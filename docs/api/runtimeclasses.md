@@ -179,8 +179,7 @@ checked against the class, through grantableCapabilities.<br/>
         <td><b>displayName</b></td>
         <td>string</td>
         <td>
-          The name to show a customer choosing a tier, for example "Unikernel fast
-path".<br/>
+          The name to show a customer choosing a tier, for example "MicroVM".<br/>
         </td>
         <td>false</td>
       </tr><tr>
