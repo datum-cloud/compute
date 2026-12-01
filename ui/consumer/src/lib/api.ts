@@ -295,10 +295,10 @@ export function useComputeEnablement(projectId: string | undefined): ComputeEnab
 // ── Demo workload: "Global Mesh" ────────────────────────────────────────
 //
 // The Workloads page's "Try the Demo!" card creates the same four objects
-// this manifest does — one unikernel instance in DFW, simulating a
+// this manifest does — one microvm instance in DFW, simulating a
 // six-region mesh (DEMO_MODE=simulate), reachable over a public HTTPProxy URL
 // so it shows up with live "Requests" metrics like any other published
-// workload. No credentials Secret is needed: the unikernel image pulls
+// workload. No credentials Secret is needed: the microvm image pulls
 // anonymously. When the project already has exactly one Network (the one the
 // home page asks a new project to create), the demo joins it and skips the
 // Network below. Names below are per-deploy
@@ -324,7 +324,7 @@ export function useComputeEnablement(projectId: string | undefined): ComputeEnab
 //         networkInterfaces:
 //         - {name: eth0, ipFamilies: [IPv6], network: {name: datum-demo-net-<suffix>}}
 //         runtime:
-//           class: unikernel
+//           class: microvm
 //           resources: {instanceType: datumcloud-d1-standard-2}
 //           sandbox:
 //             containers:
@@ -399,7 +399,7 @@ function demoWorkloadPayload(workloadName: string, networkName: string) {
             { name: 'eth0', ipFamilies: ['IPv6'], network: { name: networkName } },
           ],
           runtime: {
-            class: 'unikernel',
+            class: 'microvm',
             resources: { instanceType: 'datumcloud-d1-standard-2' },
             sandbox: {
               containers: [
