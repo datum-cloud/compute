@@ -2,12 +2,21 @@ name: Lint
 
 on:
   push:
+    branches: [main]
+    tags: ['v*']
   pull_request:
+
+# A pull request run shares a group per pull request, and is cancelled by a newer push.
+# Each run on the default branch gets its own group, so a queued run is never dropped.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'pull_request_target' }}
 
 jobs:
   lint:
     name: Run on Ubuntu
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - name: Clone the code
         uses: actions/checkout@v7
