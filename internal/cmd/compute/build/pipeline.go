@@ -52,13 +52,8 @@ func Run(ctx context.Context, opts *Options) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	kraftfile := FindKraftfile(opts.ContextDir)
 	if _, err := os.Stat(opts.Dockerfile); os.IsNotExist(err) {
-		return "", missingDockerfileError(opts, kraftfile)
-	}
-	if kraftfile != "" && !opts.DockerfileExplicit {
-		fmt.Fprintf(os.Stderr, "Building from %s. To build from %s instead, add --kraftfile %s.\n\n",
-			filepath.Base(opts.Dockerfile), filepath.Base(kraftfile), displayPath(kraftfile))
+		return "", missingDockerfileError(opts)
 	}
 
 	printBuildConfig(opts)

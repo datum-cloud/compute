@@ -9,7 +9,6 @@ import (
 	"io"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"slices"
 	"strings"
 
@@ -338,16 +337,7 @@ func runDeploy(cmd *cobra.Command, args []string, opts *options) error {
 
 	if len(args) > 0 && opts.image != "" {
 		if opts.build != "" {
-			// --build only builds Dockerfiles, so a Kraftfile-only project
-			// has to build and deploy separately.
 			const dockerfile = "Dockerfile"
-			if kraftfile := build.FindKraftfile(opts.build); kraftfile != "" && !build.HasDockerfile(opts.build, dockerfile) {
-				return fmt.Errorf(
-					"there's no Dockerfile in %s, and --build only builds from a Dockerfile.\n\n"+
-						"To build from %s, build and deploy separately:\n"+
-						"  datumctl compute build --kraftfile %s --push --output <ref>\n"+
-						"  datumctl compute deploy --image <ref>", opts.build, filepath.Base(kraftfile), kraftfile)
-			}
 			out := cmd.OutOrStdout()
 			fmt.Fprintf(out, "Building %s and pushing to %s...\n", opts.build, opts.image)
 			digest, err := build.Run(cmd.Context(), &build.Options{
