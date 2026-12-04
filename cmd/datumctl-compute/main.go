@@ -11,6 +11,7 @@ import (
 	ctrllog "sigs.k8s.io/controller-runtime/pkg/log"
 
 	"go.datum.net/compute/internal/cmd/compute"
+	"go.datum.net/compute/internal/cmd/compute/build"
 	"go.datum.net/compute/internal/cmd/compute/util"
 )
 
@@ -19,6 +20,7 @@ var version = "dev"
 
 func main() {
 	ctrllog.SetLogger(logr.Discard())
+	build.PluginVersion = version
 
 	plugin.ServeManifest(plugin.Manifest{
 		Name:          "compute",

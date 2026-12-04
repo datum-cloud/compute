@@ -7,7 +7,6 @@ import (
 	"os"
 	"slices"
 
-	"github.com/google/go-containerregistry/pkg/name"
 	v1 "github.com/google/go-containerregistry/pkg/v1"
 	"github.com/google/go-containerregistry/pkg/v1/layout"
 	"github.com/google/go-containerregistry/pkg/v1/match"
@@ -62,7 +61,8 @@ type imageConfigInspection struct {
 }
 
 type inspectOptions struct {
-	extended bool
+	extended           bool
+	insecureRegistries []string
 }
 
 func inspectCommand() *cobra.Command {
@@ -94,6 +94,7 @@ datumctl compute build inspect ./compute-image
 		},
 	}
 	cmd.Flags().BoolVar(&opts.extended, "extended", false, "Show additional image index, manifest, and layer metadata")
+	cmd.Flags().StringArrayVar(&opts.insecureRegistries, "insecure-registry", nil, insecureRegistryUsage)
 	return cmd
 }
 
@@ -112,16 +113,15 @@ func runInspect(cmd *cobra.Command, imageRef string, opts inspectOptions) error 
 		return nil
 	}
 
-	ref, err := name.ParseReference(imageRef)
+	if err := validateInsecureRegistries(opts.insecureRegistries); err != nil {
+		return err
+	}
+	ref, err := parseRegistryRef(imageRef, opts.insecureRegistries)
 	if err != nil {
 		return fmt.Errorf("parsing image reference: %w", err)
 	}
 
-	ropts := []remote.Option{
-		remote.WithContext(cmd.Context()),
-		remote.WithAuthFromKeychain(registryKeychain),
-	}
-	desc, err := remote.Get(ref, ropts...)
+	desc, err := remote.Get(ref, registryOptions(cmd.Context())...)
 	if err != nil {
 		if rerr := registryError(ref, false, err); rerr != err {
 			return rerr
