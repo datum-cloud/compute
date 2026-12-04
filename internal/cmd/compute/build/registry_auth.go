@@ -78,6 +78,10 @@ func registryError(ref name.Reference, pushing bool, err error) error {
 	}
 	signedIn := auth != authn.Anonymous
 
+	if ierr := insecureRegistryError(ref, err); ierr != nil {
+		return ierr
+	}
+
 	var terr *transport.Error
 	if !errors.As(err, &terr) {
 		return err
