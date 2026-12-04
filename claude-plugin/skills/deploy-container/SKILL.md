@@ -80,10 +80,34 @@ cannot set; that is a `workload-create` job.
 
 A registry that only speaks plain HTTP, such as a `registry:2` instance on the
 project network, needs `--insecure-registry HOST[:PORT]`; no host, including
-`.datum.internal` names, is allowed plain HTTP unless it is named. The unikernel runtime pulls
-anonymously and was observed to look up a repo with no folder
+`.datum.internal` names, is allowed plain HTTP unless it is named. The MicroVM
+runtime pulls anonymously and was observed to look up a repo with no folder
 (`<host>/hello:v1`) as `official/hello`, so push to `<host>/official/hello:v1`;
 `build` warns when the reference has no folder.
+
+### No container engine on the machine
+
+`build --remote` builds on a throwaway builder workload in the project, so
+`datumctl` is all that is needed. It runs real `RUN` steps, pushes over the
+project's private network to a registry workload deployed in the same project
+(`datumctl compute deploy registry --image docker.io/library/registry:2
+--runtime-class general-purpose --http-port 5000`), and prints the public
+reference pinned by digest:
+
+```bash
+datumctl compute build --remote --push \
+  --output <registry-workload-url-host>/official/api:v1 .
+```
+
+Pass the registry's public `*.datumproxy.net` host in `--output`; the command
+finds its private address itself and deletes the builder and its build context
+when it finishes, fails or is interrupted. The context is sent as a gzipped
+ConfigMap of about 1 MiB at most, so keep `.git`, `node_modules` and build
+output in `.dockerignore`, or in `<Dockerfile>.dockerignore`, which wins over
+it when it exists and is what keeps files out of the upload. `--build-arg`
+values are visible to anyone who can read workloads in the project. A development build of the plugin has to be
+given `--remote-builder-image`; released plugins need nothing. Deploy the
+printed `repo@sha256:...` with `--runtime-class microvm`.
 
 ## 4. Deploy
 

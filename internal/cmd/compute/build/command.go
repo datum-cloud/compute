@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+
+	"go.datum.net/compute/internal/cmd/compute/build/remote"
 )
 
 type Options struct {
@@ -25,6 +27,12 @@ type Options struct {
 	LastBuildLog       string
 	Output             string
 	Push               bool
+	KeepBuilder        bool
+	Remote             bool
+	RemoteBuilderImage string
+	RemoteLocation     string
+	RemoteRegistry     string
+	Timeout            time.Duration
 	QuietBuild         bool
 	Ref                string
 	TmpDir             string
@@ -65,6 +73,20 @@ observed to look for official/hello on that registry, so push to
 registry.example/official/hello:v1 instead. Build prints a warning when the
 reference has no folder.
 
+Without a container engine, --remote builds on a throwaway builder workload in
+your project instead, including real RUN steps, and pushes the result to a
+registry workload in the same project over its private network. Give --output
+the registry's public URL host, such as the one datumctl compute deploy printed
+for a registry:2 workload, and the command finds the private address itself and
+prints the public reference pinned by digest, ready for datumctl compute deploy
+--runtime-class microvm. Your build context is sent as one ConfigMap, so it
+must compress to under about 1 MiB; use a .dockerignore (or
+<Dockerfile>.dockerignore, which wins when it exists) to leave out .git,
+node_modules and build output. The builder runs this plugin's release and is
+deleted when the build finishes, fails, times out or is interrupted; use
+--keep-builder to keep it for debugging. Build args are stored in the builder's
+workload, so don't pass secrets that way. The builder has no public URL.
+
 For most projects, the default workflow is just a Dockerfile and a build context:
 
 	  datumctl compute build .
@@ -103,6 +125,10 @@ datumctl compute build --push --output ghcr.io/acme/api:latest .
 datumctl compute build --push --insecure-registry reg.example.com:5000 \
   --output reg.example.com:5000/official/api:latest .
 
+# Build in your project with no local container engine, and push to a
+# registry workload you deployed there
+datumctl compute build --remote --push --output goes-foray-n39j5.datumproxy.net/official/api:v1 .
+
 # Write an OCI archive
 datumctl compute build --output ./compute-image.tar .
 
@@ -129,6 +155,9 @@ datumctl compute build --buildkit-host docker-container://buildx_buildkit_defaul
 				opts.ContextDir = args[0]
 			}
 			opts.DockerfileExplicit = cmd.Flags().Changed("file")
+			if opts.Remote {
+				return runRemote(cmd, opts)
+			}
 			_, err := Run(cmd.Context(), opts)
 			return err
 		},
@@ -144,6 +173,12 @@ datumctl compute build --buildkit-host docker-container://buildx_buildkit_defaul
 	cmd.Flags().StringVar(&opts.Kraftfile, "kraftfile", "", "Advanced: delegate the build to the unikraft CLI using this Kraftfile")
 	cmd.Flags().StringVarP(&opts.Output, "output", "o", "", "Output destination: registry ref, .tar OCI archive, or local OCI layout directory")
 	cmd.Flags().BoolVar(&opts.Push, "push", false, "Push registry output without confirmation")
+	cmd.Flags().BoolVar(&opts.Remote, "remote", false, "Build on a throwaway builder workload in your project, with no local container engine")
+	cmd.Flags().StringVar(&opts.RemoteRegistry, "remote-registry", "", "With --remote: the registry's private HOST[:PORT] to push to, instead of finding it from the --output URL")
+	cmd.Flags().StringVar(&opts.RemoteBuilderImage, "remote-builder-image", "", "With --remote: a builder image that has buildkitd and datumctl-compute (default: "+remote.DefaultBuilderImage+" plus this plugin's release)")
+	cmd.Flags().StringVar(&opts.RemoteLocation, "remote-location", "", "With --remote: the location to run the builder in (default: where the registry runs)")
+	cmd.Flags().BoolVar(&opts.KeepBuilder, "keep-builder", false, "With --remote: leave the builder and its build context in place for debugging")
+	cmd.Flags().DurationVar(&opts.Timeout, "timeout", remote.DefaultTimeout, "With --remote: give up if the build isn't done in this long")
 	cmd.Flags().BoolVarP(&opts.Verbose, "verbose", "v", false, "Show detailed analysis progress instead of a spinner")
 	// Deprecated, which also hides it, so agents reading the help don't take the
 	// unikraft CLI for part of the normal flow. It still works when passed.
