@@ -78,6 +78,13 @@ or let `deploy --build` build and push it in the same step, below. A private
 registry also needs pull credentials on the workload, which `deploy` flags
 cannot set; that is a `workload-create` job.
 
+A registry that only speaks plain HTTP, such as a `registry:2` instance on the
+project network, needs `--insecure-registry HOST[:PORT]`; no host, including
+`.datum.internal` names, is allowed plain HTTP unless it is named. The unikernel runtime pulls
+anonymously and was observed to look up a repo with no folder
+(`<host>/hello:v1`) as `official/hello`, so push to `<host>/official/hello:v1`;
+`build` warns when the reference has no folder.
+
 ## 4. Deploy
 
 Show the command, get a yes, then run it:
