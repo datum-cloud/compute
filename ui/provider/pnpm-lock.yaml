@@ -193,7 +193,7 @@ importers:
     dependencies:
       '@datum-cloud/datum-ui':
         specifier: ^3.8.0
-        version: 3.8.0(@monaco-editor/react@4.7.0(monaco-editor@0.55.1)(react-dom@19.2.9(react@19.2.9))(react@19.2.9))(@tanstack/react-table@9.2.8(@types/react@19.2.18)(react-dom@19.2.9(react@19.2.9))(react@19.2.9))(@tanstack/react-virtual@3.14.29(react-dom@19.2.9(react@19.2.9))(react@19.2.9))(@types/react-dom@19.2.7(@types/react@19.2.18))(@types/react@19.2.18)(ai@7.0.163(zod@4.6.7))(date-fns-tz@3.2.0(date-fns@4.4.0))(date-fns@4.4.0)(js-yaml@5.4.3)(lucide-react@1.31.0(react@19.2.9))(monaco-editor@0.55.1)(motion@13.4.6(react-dom@19.2.9(react@19.2.9))(react@19.2.9))(nuqs@2.10.3(react-router@7.18.7(@types/react@19.2.18)(react-dom@19.2.9(react@19.2.9))(react@19.2.9))(react@19.2.9))(react-day-picker@10.0.2(@types/react@19.2.18)(react@19.2.9))(react-dom@19.2.9(react@19.2.9))(react@19.2.9)(recharts@3.10.1(@types/react@19.2.18)(react-dom@19.2.9(react@19.2.9))(react-is@19.3.0)(react@19.2.9)(redux@5.0.1))(sonner@2.0.8(@types/react@19.2.18)(react-dom@19.2.9(react@19.2.9))(react@19.2.9))(zod@4.6.7)
+        version: 3.8.0(@monaco-editor/react@4.7.0(monaco-editor@0.55.1)(react-dom@19.2.9(react@19.2.9))(react@19.2.9))(@tanstack/react-table@9.2.8(@types/react@19.2.18)(react-dom@19.2.9(react@19.2.9))(react@19.2.9))(@tanstack/react-virtual@3.14.31(react-dom@19.2.9(react@19.2.9))(react@19.2.9))(@types/react-dom@19.2.7(@types/react@19.2.18))(@types/react@19.2.18)(ai@7.0.163(zod@4.6.7))(date-fns-tz@3.2.0(date-fns@4.4.0))(date-fns@4.4.0)(js-yaml@5.4.3)(lucide-react@1.31.0(react@19.2.9))(monaco-editor@0.55.1)(motion@13.4.6(react-dom@19.2.9(react@19.2.9))(react@19.2.9))(nuqs@2.10.3(react-router@7.18.7(@types/react@19.2.18)(react-dom@19.2.9(react@19.2.9))(react@19.2.9))(react@19.2.9))(react-day-picker@10.0.2(@types/react@19.2.18)(react@19.2.9))(react-dom@19.2.9(react@19.2.9))(react@19.2.9)(recharts@3.10.1(@types/react@19.2.18)(react-dom@19.2.9(react@19.2.9))(react-is@19.3.0)(react@19.2.9)(redux@5.0.1))(sonner@2.0.8(@types/react@19.2.18)(react-dom@19.2.9(react@19.2.9))(react@19.2.9))(zod@4.6.7)
       '@monaco-editor/react':
         specifier: ^4.7.0
         version: 4.7.0(monaco-editor@0.55.1)(react-dom@19.2.9(react@19.2.9))(react@19.2.9)
@@ -205,7 +205,7 @@ importers:
         version: 9.2.8(@types/react@19.2.18)(react-dom@19.2.9(react@19.2.9))(react@19.2.9)
       '@tanstack/react-virtual':
         specifier: ^3.13.23
-        version: 3.14.29(react-dom@19.2.9(react@19.2.9))(react@19.2.9)
+        version: 3.14.31(react-dom@19.2.9(react@19.2.9))(react@19.2.9)
       date-fns:
         specifier: ^4.1.0
         version: 4.4.0
@@ -1436,8 +1436,8 @@ packages:
     peerDependencies:
       react: '>=18'
 
-  '@tanstack/react-virtual@3.14.29':
-    resolution: {integrity: sha512-NxuAWagvxdpEYh/7+VWEIKDorOMRYD2SfkD7y3JAIm40Tl3yYPrL1dHpHOdSb2Z4qlCKRKWRDcy/6s/qDbqpWg==}
+  '@tanstack/react-virtual@3.14.31':
+    resolution: {integrity: sha512-PUCZlf1Lmg8wFrmosu/Nk82OMQTTjzjffqRN33cgzDuAno9wxGf9SaULhHE7VWePsmqaYmQ6V6dNnpX7QPx+Pg==}
     peerDependencies:
       react: ^16.8.0 || ^17.0.0 || ^18.0.0 || ^19.0.0
       react-dom: ^16.8.0 || ^17.0.0 || ^18.0.0 || ^19.0.0
@@ -1449,8 +1449,8 @@ packages:
     resolution: {integrity: sha512-M4D6fY5jnc7z7TaoD3Pjvz5R+8MbhzCGYdkcFf2T1AgjigwLinvFWZh6mtqfN016A7yGIroOL0GiTlVGsTh6Vg==}
     engines: {node: '>=20'}
 
-  '@tanstack/virtual-core@3.19.14':
-    resolution: {integrity: sha512-3z6q1IVEwPqkXJCOGkfpGKrGCFUDgQFHFlKCOxHJZ59+fuHOBfEgY6RDD+1RrqWRrhKnKTafby6r9QoH8AWaNA==}
+  '@tanstack/virtual-core@3.19.16':
+    resolution: {integrity: sha512-bdHBFIYGLvR/yb7slnoR+PdbgxBnLG2emsjxpOrXBbY9scz6hNyCYJqA2oXEF/xOYcy8iyxO413qMgBbwkBjmQ==}
 
   '@types/babel__core@7.20.5':
     resolution: {integrity: sha512-qoQprZvz5wQFJwMDqeseRXWv3rqMvhgpbXFfVyWhbx9X47POIA6i/+dXefEmZKoAgOaTdaIgNSMqMIU61yRyzA==}
@@ -2473,7 +2473,7 @@ snapshots:
     dependencies:
       ai: 7.0.163(zod@4.6.7)
 
-  '@datum-cloud/datum-ui@3.8.0(@monaco-editor/react@4.7.0(monaco-editor@0.55.1)(react-dom@19.2.9(react@19.2.9))(react@19.2.9))(@tanstack/react-table@9.2.8(@types/react@19.2.18)(react-dom@19.2.9(react@19.2.9))(react@19.2.9))(@tanstack/react-virtual@3.14.29(react-dom@19.2.9(react@19.2.9))(react@19.2.9))(@types/react-dom@19.2.7(@types/react@19.2.18))(@types/react@19.2.18)(ai@7.0.163(zod@4.6.7))(date-fns-tz@3.2.0(date-fns@4.4.0))(date-fns@4.4.0)(js-yaml@5.4.3)(lucide-react@1.31.0(react@19.2.9))(monaco-editor@0.55.1)(motion@13.4.6(react-dom@19.2.9(react@19.2.9))(react@19.2.9))(nuqs@2.10.3(react-router@7.18.7(@types/react@19.2.18)(react-dom@19.2.9(react@19.2.9))(react@19.2.9))(react@19.2.9))(react-day-picker@10.0.2(@types/react@19.2.18)(react@19.2.9))(react-dom@19.2.9(react@19.2.9))(react@19.2.9)(recharts@3.10.1(@types/react@19.2.18)(react-dom@19.2.9(react@19.2.9))(react-is@19.3.0)(react@19.2.9)(redux@5.0.1))(sonner@2.0.8(@types/react@19.2.18)(react-dom@19.2.9(react@19.2.9))(react@19.2.9))(zod@4.6.7)':
+  '@datum-cloud/datum-ui@3.8.0(@monaco-editor/react@4.7.0(monaco-editor@0.55.1)(react-dom@19.2.9(react@19.2.9))(react@19.2.9))(@tanstack/react-table@9.2.8(@types/react@19.2.18)(react-dom@19.2.9(react@19.2.9))(react@19.2.9))(@tanstack/react-virtual@3.14.31(react-dom@19.2.9(react@19.2.9))(react@19.2.9))(@types/react-dom@19.2.7(@types/react@19.2.18))(@types/react@19.2.18)(ai@7.0.163(zod@4.6.7))(date-fns-tz@3.2.0(date-fns@4.4.0))(date-fns@4.4.0)(js-yaml@5.4.3)(lucide-react@1.31.0(react@19.2.9))(monaco-editor@0.55.1)(motion@13.4.6(react-dom@19.2.9(react@19.2.9))(react@19.2.9))(nuqs@2.10.3(react-router@7.18.7(@types/react@19.2.18)(react-dom@19.2.9(react@19.2.9))(react@19.2.9))(react@19.2.9))(react-day-picker@10.0.2(@types/react@19.2.18)(react@19.2.9))(react-dom@19.2.9(react@19.2.9))(react@19.2.9)(recharts@3.10.1(@types/react@19.2.18)(react-dom@19.2.9(react@19.2.9))(react-is@19.3.0)(react@19.2.9)(redux@5.0.1))(sonner@2.0.8(@types/react@19.2.18)(react-dom@19.2.9(react@19.2.9))(react@19.2.9))(zod@4.6.7)':
     dependencies:
       '@datum-cloud/datum-ui-assistant-core': 0.1.0(ai@7.0.163(zod@4.6.7))
       '@radix-ui/react-avatar': 1.2.6(@types/react-dom@19.2.7(@types/react@19.2.18))(@types/react@19.2.18)(react-dom@19.2.9(react@19.2.9))(react@19.2.9)
@@ -2505,7 +2505,7 @@ snapshots:
     optionalDependencies:
       '@monaco-editor/react': 4.7.0(monaco-editor@0.55.1)(react-dom@19.2.9(react@19.2.9))(react@19.2.9)
       '@tanstack/react-table': 9.2.8(@types/react@19.2.18)(react-dom@19.2.9(react@19.2.9))(react@19.2.9)
-      '@tanstack/react-virtual': 3.14.29(react-dom@19.2.9(react@19.2.9))(react@19.2.9)
+      '@tanstack/react-virtual': 3.14.31(react-dom@19.2.9(react@19.2.9))(react@19.2.9)
       ai: 7.0.163(zod@4.6.7)
       date-fns: 4.4.0
       date-fns-tz: 3.2.0(date-fns@4.4.0)
@@ -3300,9 +3300,9 @@ snapshots:
       - '@types/react'
       - react-dom
 
-  '@tanstack/react-virtual@3.14.29(react-dom@19.2.9(react@19.2.9))(react@19.2.9)':
+  '@tanstack/react-virtual@3.14.31(react-dom@19.2.9(react@19.2.9))(react@19.2.9)':
     dependencies:
-      '@tanstack/virtual-core': 3.19.14
+      '@tanstack/virtual-core': 3.19.16
       react: 19.2.9
       react-dom: 19.2.9(react@19.2.9)
 
@@ -3312,7 +3312,7 @@ snapshots:
     dependencies:
       '@tanstack/store': 0.11.3
 
-  '@tanstack/virtual-core@3.19.14': {}
+  '@tanstack/virtual-core@3.19.16': {}
 
   '@types/babel__core@7.20.5':
     dependencies:
