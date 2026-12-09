@@ -1,7 +1,7 @@
 # Skill: quota triage
 
 Use when a workload is blocked on its project's quota — `QuotaNotGranted` at
-the top, or any `QuotaGranted=False` condition on an instance.
+the top, or any `QuotaGranted` condition on an instance that is not `True`.
 
 Say **quota**, or how much CPU and memory the project is allowed to use. The
 customer already sees the word in `QuotaExceeded`, so it is worth keeping and
@@ -26,6 +26,11 @@ service that evaluates it, and not the request compute files against it.
 
    `QuotaMisconfigured`, `QuotaProjectNotFound`, `QuotaNamespaceNotFound`, and
    `QuotaProjectIDUnresolvable` are all Datum's to fix too.
+
+   `QuotaBackendUnavailable` and `QuotaProjectIDUnresolvable` are `Unknown`, not
+   `False`: nothing was turned down. They hold back only instances that have
+   not been cleared yet. An instance already running keeps its quota through
+   the outage and keeps serving, so do not tell the customer it was stopped.
 
    The first two are the pair that matters. Being over quota and having no
    quota at all read the same to a customer and lead to opposite advice: one

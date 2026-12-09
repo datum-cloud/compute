@@ -203,7 +203,7 @@ var catalog = []ReasonInfo{
 		ConditionTypes: []string{computev1alpha.InstanceQuotaGranted},
 		Actionability:  ActionabilityPlatform,
 		Explanation: "Datum could not reach the service that checks your project's compute quota, " +
-			"so nothing can be cleared to run right now.",
+			"so no new instance can be cleared to run until it is back. Instances already running keep running.",
 		Remediation: "Raise this with Datum. Nothing in your workload affects it.",
 		Skill:       SkillQuotaTriage,
 	},

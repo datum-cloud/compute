@@ -958,7 +958,9 @@ const (
 
 	// InstanceQuotaGrantedReasonBackendUnavailable indicates quota enforcement
 	// is configured but the Milo quota backend is unreachable (network error,
-	// TLS failure, 401/503).
+	// TLS failure, 401/503). The status is Unknown, because no quota decision
+	// was made. An instance already granted quota for its current spec keeps
+	// QuotaGranted=True through the outage and stays in service.
 	InstanceQuotaGrantedReasonBackendUnavailable = "QuotaBackendUnavailable"
 
 	// InstanceQuotaGrantedReasonProjectNotFound indicates the Milo project
@@ -976,6 +978,8 @@ const (
 
 	// InstanceQuotaGrantedReasonProjectIDUnresolvable indicates the namespace
 	// label required to derive the Milo project ID is missing or unreadable.
+	// Like QuotaBackendUnavailable, the status is Unknown and an existing grant
+	// for the current spec is kept.
 	InstanceQuotaGrantedReasonProjectIDUnresolvable = "QuotaProjectIDUnresolvable"
 
 	// InstanceQuotaGrantedReasonNoBudget indicates the ResourceClaim exists and
