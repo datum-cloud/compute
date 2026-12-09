@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"regexp"
+	goruntime "runtime"
 	"strings"
 	"testing"
 
@@ -254,9 +255,9 @@ func TestBearerToken(t *testing.T) {
 // the caller's token, in the "default" namespace — not on a namespace named
 // after the project on the base host.
 func TestReadsGoThroughTheProjectControlPlane(t *testing.T) {
-	var gotPath, gotAuth string
+	var gotPath, gotAuth, gotUserAgent string
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		gotPath, gotAuth = r.URL.Path, r.Header.Get("Authorization")
+		gotPath, gotAuth, gotUserAgent = r.URL.Path, r.Header.Get("Authorization"), r.Header.Get("User-Agent")
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"apiVersion":"compute.datumapis.com/v1alpha","kind":"WorkloadList","items":[]}`))
 	}))
@@ -292,6 +293,10 @@ func TestReadsGoThroughTheProjectControlPlane(t *testing.T) {
 	}
 	if gotAuth != "Bearer "+testToken {
 		t.Errorf("Authorization = %q, want the caller's bearer token", gotAuth)
+	}
+	wantUserAgent := "compute-mcp/" + serverVersion + " (" + goruntime.GOOS + "/" + goruntime.GOARCH + ")"
+	if gotUserAgent != wantUserAgent {
+		t.Errorf("User-Agent = %q, want %q", gotUserAgent, wantUserAgent)
 	}
 }
 

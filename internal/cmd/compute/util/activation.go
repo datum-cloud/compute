@@ -76,6 +76,7 @@ func restConfig(hostURL func(apiHost string) string) (*rest.Config, error) {
 	return &rest.Config{
 		Host:        hostURL(ctx.APIHost),
 		BearerToken: token,
+		UserAgent:   UserAgent(),
 	}, nil
 }
 

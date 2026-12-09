@@ -3,13 +3,52 @@
 package logs
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
 	"testing"
+	"time"
 
 	logsapi "go.miloapis.com/telemetry/cli/logs"
+
+	"go.datum.net/compute/internal/cmd/compute/util"
 )
+
+func TestLogsClientSendsUserAgent(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake credentials helper is a shell script")
+	}
+	var got string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.Header.Get("User-Agent")
+		_, _ = w.Write([]byte(`{"status":"success","data":[]}`))
+	}))
+	defer srv.Close()
+
+	helper := filepath.Join(t.TempDir(), "datumctl")
+	if err := os.WriteFile(helper, []byte("#!/bin/sh\necho token\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("DATUM_API_HOST", srv.URL)
+	t.Setenv("DATUM_CREDENTIALS_HELPER", helper)
+	t.Setenv("DATUM_SESSION", "")
+
+	c, err := newLogsClient("p-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.LabelValues(context.Background(), "instance", time.Now().Add(-time.Hour), time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if got != util.UserAgent() {
+		t.Errorf("User-Agent = %q, want %q", got, util.UserAgent())
+	}
+}
 
 func TestWithHint(t *testing.T) {
 	apiErr := func(code int) error {
