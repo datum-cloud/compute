@@ -44,6 +44,7 @@ func newExecRuntime() (*execRuntime, error) {
 	if err != nil {
 		return nil, fmt.Errorf("exec nonce ledger needs in-cluster credentials: %w", err)
 	}
+	cfg.UserAgent = userAgent
 	c, err := client.New(cfg, client.Options{Scheme: scheme})
 	if err != nil {
 		return nil, fmt.Errorf("exec nonce ledger client: %w", err)

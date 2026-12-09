@@ -19,6 +19,7 @@ var version = "dev"
 
 func main() {
 	ctrllog.SetLogger(logr.Discard())
+	util.Version = version
 
 	plugin.ServeManifest(plugin.Manifest{
 		Name:          "compute",

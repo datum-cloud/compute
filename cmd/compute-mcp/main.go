@@ -36,6 +36,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	goruntime "runtime"
 	"strings"
 	"time"
 
@@ -85,6 +86,12 @@ const (
 var (
 	scheme   = runtime.NewScheme()
 	setupLog = ctrl.Log.WithName("setup")
+
+	// userAgent is set on every client this server builds. Left unset,
+	// client-go derives one from the executable's file name and its own
+	// version, so what the control plane records would depend on how the image
+	// names the binary.
+	userAgent = fmt.Sprintf("compute-mcp/%s (%s/%s)", serverVersion, goruntime.GOOS, goruntime.GOARCH)
 )
 
 func init() {
@@ -302,6 +309,7 @@ func clientConfig(baseConfig *rest.Config, token, project string) (*rest.Config,
 	cfg := rest.AnonymousClientConfig(rest.CopyConfig(baseConfig))
 	cfg.BearerToken = token
 	cfg.BearerTokenFile = ""
+	cfg.UserAgent = userAgent
 
 	host, err := url.Parse(cfg.Host)
 	if err != nil {

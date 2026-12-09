@@ -72,6 +72,7 @@ func NewWatchClient(project string) (client.WithWatch, error) {
 	cfg := &rest.Config{
 		Host:        ProjectControlPlaneURL(ctx.APIHost, project),
 		BearerToken: token,
+		UserAgent:   UserAgent(),
 	}
 
 	return client.NewWithWatch(cfg, client.Options{Scheme: scheme})
@@ -104,6 +105,7 @@ func NewPlatformClient() (client.Client, error) {
 	cfg := &rest.Config{
 		Host:        "https://" + ctx.APIHost,
 		BearerToken: token,
+		UserAgent:   UserAgent(),
 	}
 
 	return client.New(cfg, client.Options{Scheme: scheme})
