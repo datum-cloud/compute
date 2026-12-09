@@ -27,10 +27,11 @@ service that evaluates it, and not the request compute files against it.
    `QuotaMisconfigured`, `QuotaProjectNotFound`, `QuotaNamespaceNotFound`, and
    `QuotaProjectIDUnresolvable` are all Datum's to fix too.
 
-   `QuotaBackendUnavailable` and `QuotaProjectIDUnresolvable` are `Unknown`, not
-   `False`: nothing was turned down. They hold back only instances that have
-   not been cleared yet. An instance already running keeps its quota through
-   the outage and keeps serving, so do not tell the customer it was stopped.
+   `QuotaBackendUnavailable` is `Unknown`, not `False`: Datum could not reach
+   the quota service, so nothing was turned down. An instance already running
+   with quota for its current spec keeps it through the outage and keeps
+   serving, so do not tell the customer it was stopped. An instance still
+   waiting, or one whose spec changed, is held until the service answers.
 
    The first two are the pair that matters. Being over quota and having no
    quota at all read the same to a customer and lead to opposite advice: one

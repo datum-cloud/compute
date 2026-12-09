@@ -1372,7 +1372,7 @@ func TestReconcileQuotaFailureModes(t *testing.T) {
 
 	backendDown := interceptor.Funcs{
 		Get: func(_ context.Context, _ client.WithWatch, _ client.ObjectKey, _ client.Object, _ ...client.GetOption) error {
-			return fmt.Errorf("connection refused")
+			return errQuotaConnRefused
 		},
 	}
 
@@ -1387,7 +1387,7 @@ func TestReconcileQuotaFailureModes(t *testing.T) {
 		fakeRecorder := newCapturingEventRecorder(10)
 		r, projectClient := newReconcilerWithInterceptor(t, interceptor.Funcs{
 			Get: func(_ context.Context, _ client.WithWatch, _ client.ObjectKey, _ client.Object, _ ...client.GetOption) error {
-				return fmt.Errorf("connection refused")
+				return errQuotaConnRefused
 			},
 		}, fakeRecorder)
 
@@ -1461,7 +1461,7 @@ func TestReconcileQuotaFailureModes(t *testing.T) {
 		}
 	})
 
-	t.Run("FM-2c: backend unreachable does not keep a grant for an older spec", func(t *testing.T) {
+	t.Run("FM-2c: backend unreachable holds an instance whose spec changed after its grant", func(t *testing.T) {
 		fakeRecorder := newCapturingEventRecorder(10)
 		r, projectClient := newReconcilerForInstance(t, makeGrantedInstance(4, 3), backendDown, fakeRecorder)
 
@@ -1477,6 +1477,71 @@ func TestReconcileQuotaFailureModes(t *testing.T) {
 		assert.Equal(t, metav1.ConditionUnknown, quotaCond.Status)
 		assert.Equal(t, computev1alpha.InstanceQuotaGrantedReasonBackendUnavailable, quotaCond.Reason)
 		assert.Equal(t, int64(4), quotaCond.ObservedGeneration)
+
+		for _, conditionType := range []string{
+			computev1alpha.InstanceReady,
+			computev1alpha.InstanceProgrammed,
+			computev1alpha.InstanceAvailable,
+		} {
+			cond := apimeta.FindStatusCondition(updated.Status.Conditions, conditionType)
+			require.NotNil(t, cond, conditionType)
+			assert.Equal(t, metav1.ConditionFalse, cond.Status, conditionType)
+			assert.Equal(t, computev1alpha.InstanceProgrammedReasonPendingQuota, cond.Reason,
+				"%s: quota unchecked for the new spec holds the instance", conditionType)
+		}
+	})
+
+	t.Run("FM-2d: backend unreachable keeps an earlier denial", func(t *testing.T) {
+		denied := makeGrantedInstance(3, 3)
+		denied.Status.Conditions = []metav1.Condition{{
+			Type:               computev1alpha.InstanceQuotaGranted,
+			Status:             metav1.ConditionFalse,
+			Reason:             computev1alpha.InstanceQuotaGrantedReasonQuotaExceeded,
+			Message:            testMsgQuotaExceeded,
+			ObservedGeneration: 2,
+			LastTransitionTime: metav1.Now(),
+		}}
+		r, projectClient := newReconcilerForInstance(t, denied, backendDown, newCapturingEventRecorder(10))
+
+		_, err := r.Reconcile(context.Background(), reconcileReq())
+		require.Error(t, err)
+
+		var updated computev1alpha.Instance
+		require.NoError(t, projectClient.Get(context.Background(),
+			types.NamespacedName{Namespace: testNS, Name: testInstance}, &updated))
+
+		quotaCond := apimeta.FindStatusCondition(updated.Status.Conditions, computev1alpha.InstanceQuotaGranted)
+		require.NotNil(t, quotaCond)
+		assert.Equal(t, metav1.ConditionFalse, quotaCond.Status, "no new answer, so the denial stands")
+		assert.Equal(t, computev1alpha.InstanceQuotaGrantedReasonQuotaExceeded, quotaCond.Reason)
+
+		readyCond := apimeta.FindStatusCondition(updated.Status.Conditions, computev1alpha.InstanceReady)
+		require.NotNil(t, readyCond)
+		assert.Equal(t, metav1.ConditionFalse, readyCond.Status)
+		assert.Equal(t, computev1alpha.InstanceProgrammedReasonPendingQuota, readyCond.Reason)
+	})
+
+	t.Run("FM-2e: a refusal on the claim read does not keep a grant", func(t *testing.T) {
+		forbidden := interceptor.Funcs{
+			Get: func(_ context.Context, _ client.WithWatch, _ client.ObjectKey, _ client.Object, _ ...client.GetOption) error {
+				return apierrors.NewForbidden(
+					schema.GroupResource{Group: testQuotaAPIGroup, Resource: testQuotaResource}, "claim",
+					fmt.Errorf("access revoked"))
+			},
+		}
+		r, projectClient := newReconcilerForInstance(t, makeGrantedInstance(3, 3), forbidden, newCapturingEventRecorder(10))
+
+		_, err := r.Reconcile(context.Background(), reconcileReq())
+		require.Error(t, err)
+
+		var updated computev1alpha.Instance
+		require.NoError(t, projectClient.Get(context.Background(),
+			types.NamespacedName{Namespace: testNS, Name: testInstance}, &updated))
+
+		quotaCond := apimeta.FindStatusCondition(updated.Status.Conditions, computev1alpha.InstanceQuotaGranted)
+		require.NotNil(t, quotaCond)
+		assert.Equal(t, metav1.ConditionFalse, quotaCond.Status, "a 403 is an answer, not an outage")
+		assert.Equal(t, computev1alpha.InstanceQuotaGrantedReasonMisconfigured, quotaCond.Reason)
 	})
 
 	// FM-4/FM-5: 404 on Create maps to NamespaceNotFound when the claim namespace
@@ -1827,7 +1892,7 @@ func TestReconcileQuotaFailureModes(t *testing.T) {
 
 		cond := apimeta.FindStatusCondition(updated.Status.Conditions, computev1alpha.InstanceQuotaGranted)
 		require.NotNil(t, cond)
-		assert.Equal(t, metav1.ConditionUnknown, cond.Status)
+		assert.Equal(t, metav1.ConditionFalse, cond.Status)
 		assert.Equal(t, computev1alpha.InstanceQuotaGrantedReasonProjectIDUnresolvable, cond.Reason)
 		assert.Contains(t, cond.Message, downstreamclient.UpstreamOwnerClusterNameLabel,
 			"condition message must name the missing label")

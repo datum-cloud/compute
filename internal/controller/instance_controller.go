@@ -736,7 +736,7 @@ func (r *InstanceReconciler) reconcileGatedReadyCondition(
 	// Quota is a gate-level blocker: feed it through the priority function so it
 	// competes fairly with other causes (priority 3). A co-occurring SourceNotFound
 	// (priority 5) will correctly beat it.
-	if quotaDenied || quotaUnchecked(quotaGrantedCondition) {
+	if quotaDenied {
 		consider(metav1.ConditionFalse, computev1alpha.InstanceProgrammedReasonPendingQuota, quotaGrantedCondition.Message)
 	}
 
@@ -1172,6 +1172,12 @@ func (r *InstanceReconciler) reconcileQuotaCondition(ctx context.Context, cluste
 		return changed, claimErr
 
 	case grantedCondition != nil && grantedCondition.Type == computev1alpha.InstanceQuotaGranted &&
+		grantedCondition.Status == metav1.ConditionUnknown && quotaDeniedEarlier(instance):
+		// No new answer, so an earlier denial stands, whatever spec it was made
+		// for. The event and metric were recorded, and the error requeues.
+		return false, claimErr
+
+	case grantedCondition != nil && grantedCondition.Type == computev1alpha.InstanceQuotaGranted &&
 		grantedCondition.Status == metav1.ConditionUnknown && quotaGrantedAtGeneration(instance):
 		// The quota backend could not be asked, so no new decision exists. A
 		// grant already made for this spec stands: overwriting it would take a
@@ -1227,6 +1233,12 @@ func (r *InstanceReconciler) reconcileQuotaCondition(ctx context.Context, cluste
 	}
 }
 
+// quotaDeniedEarlier reports whether the quota backend has denied the
+// instance, for this spec or an earlier one.
+func quotaDeniedEarlier(instance *computev1alpha.Instance) bool {
+	return apimeta.IsStatusConditionFalse(instance.Status.Conditions, computev1alpha.InstanceQuotaGranted)
+}
+
 // quotaGrantedAtGeneration reports whether the instance holds a quota grant
 // made for its current spec.
 func quotaGrantedAtGeneration(instance *computev1alpha.Instance) bool {
@@ -1240,18 +1252,6 @@ func quotaUnchecked(cond *metav1.Condition) bool {
 	return cond != nil && cond.Status == metav1.ConditionUnknown &&
 		(cond.Reason == computev1alpha.InstanceQuotaGrantedReasonBackendUnavailable ||
 			cond.Reason == computev1alpha.InstanceQuotaGrantedReasonProjectIDUnresolvable)
-}
-
-// transientQuotaCondition describes a failure to reach or ask the quota
-// backend. Its status is Unknown, not False: no quota decision was made, so
-// nothing may treat it as a denial.
-func transientQuotaCondition(reason, message string) *metav1.Condition {
-	return &metav1.Condition{
-		Type:    computev1alpha.InstanceQuotaGranted,
-		Status:  metav1.ConditionUnknown,
-		Reason:  reason,
-		Message: message,
-	}
 }
 
 // Finalize removes the write-back Instance before releasing the cell Instance.
@@ -1481,32 +1481,23 @@ func (r *InstanceReconciler) reconcileQuotaClaim(ctx context.Context, clusterNam
 	projectID, err := r.resolveProjectID(ctx, clusterName, instance)
 	if err != nil {
 		// Transient (namespace API unreachable) or permanent (identity labels
-		// missing — misconfiguration). Either way the failure is surfaced:
-		// structured condition + warning event + error return, instead of
-		// silently parking the instance at PendingEvaluation.
+		// missing). Either way the failure is surfaced as a condition, an event
+		// and an error return, instead of silently parking the instance at
+		// PendingEvaluation. Only the transient case is Unknown.
 		msg := fmt.Sprintf("Could not resolve project ID: %v", err)
-		r.emitEvent(instance, corev1.EventTypeWarning,
-			computev1alpha.InstanceQuotaGrantedReasonProjectIDUnresolvable, eventActionClaimingQuota, msg)
-		quotametrics.EvalFailuresTotal.WithLabelValues(quotametrics.ReasonProjectIDUnresolvable).Inc()
-		return transientQuotaCondition(computev1alpha.InstanceQuotaGrantedReasonProjectIDUnresolvable, msg), fmt.Errorf("resolving project ID for instance %s/%s: %w", instance.Namespace, instance.Name, err)
+		return r.failQuotaCheck(instance, err, msg, quotaProjectUnresolvable, quotaProjectUnresolvable), fmt.Errorf("resolving project ID for instance %s/%s: %w", instance.Namespace, instance.Name, err)
 	}
 
 	projectClient, err := r.quotaClientManager.ClientForProject(ctx, projectID, r.scheme)
 	if err != nil {
 		msg := fmt.Sprintf("Failed to build quota client for project %q: %v", projectID, err)
-		r.emitEvent(instance, corev1.EventTypeWarning,
-			computev1alpha.InstanceQuotaGrantedReasonBackendUnavailable, eventActionClaimingQuota, msg)
-		quotametrics.EvalFailuresTotal.WithLabelValues(quotametrics.ReasonBackendUnavailable).Inc()
-		return transientQuotaCondition(computev1alpha.InstanceQuotaGrantedReasonBackendUnavailable, msg), fmt.Errorf("failed getting quota client for project %q: %w", projectID, err)
+		return r.failQuotaCheck(instance, err, msg, quotaBackendUnavailable, quotaBackendMisconfigured), fmt.Errorf("failed getting quota client for project %q: %w", projectID, err)
 	}
 
 	claimNamespace, err := r.resolveProjectNamespace(ctx, clusterName, instance)
 	if err != nil {
 		msg := fmt.Sprintf("Could not resolve project namespace: %v", err)
-		r.emitEvent(instance, corev1.EventTypeWarning,
-			computev1alpha.InstanceQuotaGrantedReasonProjectIDUnresolvable, eventActionClaimingQuota, msg)
-		quotametrics.EvalFailuresTotal.WithLabelValues(quotametrics.ReasonProjectIDUnresolvable).Inc()
-		return transientQuotaCondition(computev1alpha.InstanceQuotaGrantedReasonProjectIDUnresolvable, msg), fmt.Errorf("resolving project namespace for instance %s/%s: %w", instance.Namespace, instance.Name, err)
+		return r.failQuotaCheck(instance, err, msg, quotaProjectUnresolvable, quotaProjectUnresolvable), fmt.Errorf("resolving project namespace for instance %s/%s: %w", instance.Namespace, instance.Name, err)
 	}
 
 	claimName := quotaClaimName(instance)
@@ -1532,10 +1523,7 @@ func (r *InstanceReconciler) reconcileQuotaClaim(ctx context.Context, clusterNam
 	cpuMillicores, memMiB, resolved, err := resolveInstanceResources(ctx, instance, readInstanceType)
 	if err != nil {
 		msg := fmt.Sprintf("Quota sizing unavailable for instance %s/%s: %v", instance.Namespace, instance.Name, err)
-		r.emitEvent(instance, corev1.EventTypeWarning,
-			computev1alpha.InstanceQuotaGrantedReasonBackendUnavailable, eventActionClaimingQuota, msg)
-		quotametrics.EvalFailuresTotal.WithLabelValues(quotametrics.ReasonBackendUnavailable).Inc()
-		return transientQuotaCondition(computev1alpha.InstanceQuotaGrantedReasonBackendUnavailable, msg), fmt.Errorf("sizing instance %s/%s: %w", instance.Namespace, instance.Name, err)
+		return r.failQuotaCheck(instance, err, msg, quotaBackendUnavailable, quotaBackendMisconfigured), fmt.Errorf("sizing instance %s/%s: %w", instance.Namespace, instance.Name, err)
 	}
 	if !resolved {
 		logger.Info("unable to resolve resource amounts from instance spec, claiming instance count only")
@@ -1597,11 +1585,8 @@ func (r *InstanceReconciler) reconcileQuotaClaim(ctx context.Context, clusterNam
 			return r.classifyCreateError(instance, projectID, claimNamespace, createErr)
 		}
 		// GET itself failed — treat as backend unavailable.
-		msg := fmt.Sprintf("Quota backend unreachable getting ResourceClaim: %v", err)
-		r.emitEvent(instance, corev1.EventTypeWarning,
-			computev1alpha.InstanceQuotaGrantedReasonBackendUnavailable, eventActionClaimingQuota, msg)
-		quotametrics.EvalFailuresTotal.WithLabelValues(quotametrics.ReasonBackendUnavailable).Inc()
-		return transientQuotaCondition(computev1alpha.InstanceQuotaGrantedReasonBackendUnavailable, msg), fmt.Errorf("failed getting resource claim: %w", err)
+		msg := fmt.Sprintf("Quota check failed getting ResourceClaim: %v", err)
+		return r.failQuotaCheck(instance, err, msg, quotaBackendUnavailable, quotaBackendMisconfigured), fmt.Errorf("failed getting resource claim: %w", err)
 	}
 
 	grantedCondition := apimeta.FindStatusCondition(existing.Status.Conditions, quotav1alpha1.ResourceClaimGranted)
@@ -1637,13 +1622,17 @@ func (r *InstanceReconciler) classifyCreateError(
 		reason = computev1alpha.InstanceQuotaGrantedReasonMisconfigured
 		metricLabel = quotametrics.ReasonMisconfigured
 		msg = fmt.Sprintf("Quota admission rejected ResourceClaim for project %q: %v", projectID, err)
-	default:
-		// Connectivity or server error — treat as backend unavailable. The
-		// backend gave no answer, so the status is Unknown rather than a denial.
+	case quotaBackendUnreachable(err):
+		// No answer from the backend: Unknown, so an earlier decision stands.
 		status = metav1.ConditionUnknown
 		reason = computev1alpha.InstanceQuotaGrantedReasonBackendUnavailable
 		metricLabel = quotametrics.ReasonBackendUnavailable
 		msg = fmt.Sprintf("Quota backend unreachable creating ResourceClaim: %v", err)
+	default:
+		// Any other refusal is an answer, so the instance is held.
+		reason = computev1alpha.InstanceQuotaGrantedReasonMisconfigured
+		metricLabel = quotametrics.ReasonMisconfigured
+		msg = fmt.Sprintf("Quota backend refused ResourceClaim for project %q: %v", projectID, err)
 	}
 
 	r.emitEvent(instance, corev1.EventTypeWarning, reason, eventActionClaimingQuota, msg)
@@ -1834,7 +1823,11 @@ func (r *InstanceReconciler) reconcileInstanceReadyCondition(
 	logger := log.FromContext(ctx)
 
 	quotaGrantedCondition := apimeta.FindStatusCondition(instance.Status.Conditions, computev1alpha.InstanceQuotaGranted)
-	quotaDenied := quotaGrantedCondition != nil && quotaGrantedCondition.Status == metav1.ConditionFalse
+	// quotaDenied holds the instance: quota was denied, or it could not be
+	// checked for this spec. A grant kept through an outage is True, so it is
+	// not held.
+	quotaDenied := quotaGrantedCondition != nil &&
+		(quotaGrantedCondition.Status == metav1.ConditionFalse || quotaUnchecked(quotaGrantedCondition))
 
 	// When scheduling gates are present, all blocking causes — including quota —
 	// are evaluated together so the priority function picks the most actionable
