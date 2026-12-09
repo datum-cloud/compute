@@ -958,11 +958,12 @@ const (
 
 	// InstanceQuotaGrantedReasonBackendUnavailable indicates quota enforcement
 	// is configured but the Milo quota backend gave no answer: a connection
-	// failure, a timeout, throttling (429) or a server error (5xx). The status
+	// failure, a timeout, throttling (429), a server error (5xx), or a 401
+	// because compute's own credential expired or was rotated. The status
 	// is Unknown, because no quota decision was made. A decision already made
 	// stands: an instance granted quota for its current spec stays True and in
-	// service, and a denied one stays False. Any other refusal, such as a 400,
-	// 401 or 403, is QuotaMisconfigured and False.
+	// service, and a denied one stays False. Any other refusal, such as a 400 or
+	// 403, is QuotaMisconfigured and False.
 	InstanceQuotaGrantedReasonBackendUnavailable = "QuotaBackendUnavailable"
 
 	// InstanceQuotaGrantedReasonProjectNotFound indicates the Milo project
@@ -976,7 +977,7 @@ const (
 	// InstanceQuotaGrantedReasonMisconfigured indicates the ResourceClaim was
 	// rejected by the Milo admission plugin (403/422): ResourceRegistration absent
 	// or claimingRules mismatch. It also covers any other refusal from the quota
-	// backend that is not an outage, such as a 400 or 401.
+	// backend that is not an outage, such as a 400.
 	InstanceQuotaGrantedReasonMisconfigured = "QuotaMisconfigured"
 
 	// InstanceQuotaGrantedReasonProjectIDUnresolvable indicates the namespace
