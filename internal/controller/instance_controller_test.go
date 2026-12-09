@@ -1404,6 +1404,11 @@ func TestReconcileQuotaFailureModes(t *testing.T) {
 		assert.Equal(t, metav1.ConditionUnknown, cond.Status)
 		assert.Equal(t, computev1alpha.InstanceQuotaGrantedReasonBackendUnavailable, cond.Reason)
 
+		readyCond := apimeta.FindStatusCondition(updated.Status.Conditions, computev1alpha.InstanceReady)
+		require.NotNil(t, readyCond)
+		assert.Equal(t, computev1alpha.InstanceProgrammedReasonPendingQuota, readyCond.Reason,
+			"a held instance names quota as the reason it is not ready")
+
 		// Event should have been emitted.
 		select {
 		case event := <-fakeRecorder.Events:
@@ -1438,6 +1443,9 @@ func TestReconcileQuotaFailureModes(t *testing.T) {
 		assert.Equal(t, metav1.ConditionTrue, quotaCond.Status,
 			"an unreachable backend is not a denial: a running instance keeps its grant")
 		assert.Equal(t, computev1alpha.InstanceQuotaGrantedReasonQuotaAvailable, quotaCond.Reason)
+		assert.Contains(t, quotaCond.Message, "could not be re-checked",
+			"the object itself shows that the grant is unchecked")
+		assert.Contains(t, quotaCond.Message, "connection refused")
 
 		readyCond := apimeta.FindStatusCondition(updated.Status.Conditions, computev1alpha.InstanceReady)
 		require.NotNil(t, readyCond)

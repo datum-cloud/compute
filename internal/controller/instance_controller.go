@@ -736,7 +736,7 @@ func (r *InstanceReconciler) reconcileGatedReadyCondition(
 	// Quota is a gate-level blocker: feed it through the priority function so it
 	// competes fairly with other causes (priority 3). A co-occurring SourceNotFound
 	// (priority 5) will correctly beat it.
-	if quotaDenied {
+	if quotaDenied || quotaUnchecked(quotaGrantedCondition) {
 		consider(metav1.ConditionFalse, computev1alpha.InstanceProgrammedReasonPendingQuota, quotaGrantedCondition.Message)
 	}
 
@@ -1177,8 +1177,17 @@ func (r *InstanceReconciler) reconcileQuotaCondition(ctx context.Context, cluste
 		// grant already made for this spec stands: overwriting it would take a
 		// running instance out of service for the length of a backend outage.
 		// The event and metric were recorded by reconcileQuotaClaim, and the
-		// error requeues with backoff.
-		return false, claimErr
+		// error requeues with backoff. The message says the grant is unchecked,
+		// so the object itself shows the failure; the next successful check
+		// writes the claim's message back.
+		current := apimeta.FindStatusCondition(instance.Status.Conditions, computev1alpha.InstanceQuotaGranted)
+		return apimeta.SetStatusCondition(&instance.Status.Conditions, metav1.Condition{
+			Type:               computev1alpha.InstanceQuotaGranted,
+			Status:             metav1.ConditionTrue,
+			Reason:             current.Reason,
+			Message:            "Quota was granted for this spec, but the grant could not be re-checked: " + grantedCondition.Message,
+			ObservedGeneration: instance.Generation,
+		}), claimErr
 
 	case grantedCondition != nil && grantedCondition.Type == computev1alpha.InstanceQuotaGranted:
 		// reconcileQuotaClaim populated a structured failure condition.
@@ -1223,6 +1232,14 @@ func (r *InstanceReconciler) reconcileQuotaCondition(ctx context.Context, cluste
 func quotaGrantedAtGeneration(instance *computev1alpha.Instance) bool {
 	cond := apimeta.FindStatusCondition(instance.Status.Conditions, computev1alpha.InstanceQuotaGranted)
 	return cond != nil && cond.Status == metav1.ConditionTrue && cond.ObservedGeneration == instance.Generation
+}
+
+// quotaUnchecked reports whether the quota backend could not be asked for a
+// decision, as opposed to still deciding or having decided.
+func quotaUnchecked(cond *metav1.Condition) bool {
+	return cond != nil && cond.Status == metav1.ConditionUnknown &&
+		(cond.Reason == computev1alpha.InstanceQuotaGrantedReasonBackendUnavailable ||
+			cond.Reason == computev1alpha.InstanceQuotaGrantedReasonProjectIDUnresolvable)
 }
 
 // transientQuotaCondition describes a failure to reach or ask the quota
