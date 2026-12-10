@@ -1522,6 +1522,27 @@ func TestReconcileQuotaFailureModes(t *testing.T) {
 	})
 
 	t.Run("FM-2e: a refusal on the claim read does not keep a grant", func(t *testing.T) {
+		badRequest := interceptor.Funcs{
+			Get: func(_ context.Context, _ client.WithWatch, _ client.ObjectKey, _ client.Object, _ ...client.GetOption) error {
+				return apierrors.NewBadRequest("malformed claim name")
+			},
+		}
+		r, projectClient := newReconcilerForInstance(t, makeGrantedInstance(3, 3), badRequest, newCapturingEventRecorder(10))
+
+		_, err := r.Reconcile(context.Background(), reconcileReq())
+		require.Error(t, err)
+
+		var updated computev1alpha.Instance
+		require.NoError(t, projectClient.Get(context.Background(),
+			types.NamespacedName{Namespace: testNS, Name: testInstance}, &updated))
+
+		quotaCond := apimeta.FindStatusCondition(updated.Status.Conditions, computev1alpha.InstanceQuotaGranted)
+		require.NotNil(t, quotaCond)
+		assert.Equal(t, metav1.ConditionFalse, quotaCond.Status, "a 400 is an answer, not an outage")
+		assert.Equal(t, computev1alpha.InstanceQuotaGrantedReasonMisconfigured, quotaCond.Reason)
+	})
+
+	t.Run("FM-2f: a 403 on the claim read keeps a grant", func(t *testing.T) {
 		forbidden := interceptor.Funcs{
 			Get: func(_ context.Context, _ client.WithWatch, _ client.ObjectKey, _ client.Object, _ ...client.GetOption) error {
 				return apierrors.NewForbidden(
@@ -1540,8 +1561,9 @@ func TestReconcileQuotaFailureModes(t *testing.T) {
 
 		quotaCond := apimeta.FindStatusCondition(updated.Status.Conditions, computev1alpha.InstanceQuotaGranted)
 		require.NotNil(t, quotaCond)
-		assert.Equal(t, metav1.ConditionFalse, quotaCond.Status, "a 403 is an answer, not an outage")
-		assert.Equal(t, computev1alpha.InstanceQuotaGrantedReasonMisconfigured, quotaCond.Reason)
+		assert.Equal(t, metav1.ConditionTrue, quotaCond.Status,
+			"a 403 on the read refuses compute's credential, not the project, so the grant stands")
+		assert.Contains(t, quotaCond.Message, "could not be re-checked")
 	})
 
 	// FM-4/FM-5: 404 on Create maps to NamespaceNotFound when the claim namespace

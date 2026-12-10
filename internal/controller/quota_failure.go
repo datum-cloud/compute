@@ -40,10 +40,12 @@ var (
 )
 
 // quotaBackendUnreachable reports whether err means no answer came back: a
-// connection failure, a timeout, throttling, a server error, or a 401. A 401
-// means compute's own credential to the backend expired or was rotated, which
-// says nothing about the project's quota. Any other error is an answer, such
-// as a 400 or a 403, and so is a missing project identity label.
+// connection failure, a timeout, throttling, a server error, a 401 or a 403.
+// Compute reads with its own credential, so a 401 or 403 means the backend
+// refused compute, which says nothing about the project's quota. A 403 from
+// quota admission on create is a real refusal, and classifyCreateError checks
+// for it before calling this. Any other error is an answer, such as a 400, and
+// so is a missing project identity label.
 func quotaBackendUnreachable(err error) bool {
 	if errors.Is(err, errProjectIdentityUnresolvable) {
 		return false
@@ -55,6 +57,7 @@ func quotaBackendUnreachable(err error) bool {
 		return code >= http.StatusInternalServerError ||
 			code == http.StatusTooManyRequests ||
 			code == http.StatusUnauthorized ||
+			code == http.StatusForbidden ||
 			apierrors.IsTimeout(err) ||
 			apierrors.IsServerTimeout(err)
 	}

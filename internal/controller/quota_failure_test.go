@@ -43,7 +43,7 @@ func TestQuotaBackendUnreachable(t *testing.T) {
 		{"429", apierrors.NewTooManyRequests("throttled", 1), true},
 		{"400", apierrors.NewBadRequest("bad"), false},
 		{"401", apierrors.NewUnauthorized("expired"), true},
-		{"403", apierrors.NewForbidden(gr, "claim", fmt.Errorf("revoked")), false},
+		{"403", apierrors.NewForbidden(gr, "claim", fmt.Errorf("revoked")), true},
 		{"409", apierrors.NewConflict(gr, "claim", fmt.Errorf("conflict")), false},
 		{"missing identity label", fmt.Errorf("namespace label missing: %w", errProjectIdentityUnresolvable), false},
 		{"plain error", fmt.Errorf("unknown instance type"), false},
