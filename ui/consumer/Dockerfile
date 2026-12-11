@@ -34,7 +34,7 @@ RUN --mount=type=bind,target=/src \
       CONSOLE_WASM_EXEC=/out/console-session-wasm_exec.js; \
   fi
 
-FROM node:26.14.0-alpine3.24@sha256:0b8e30cad39525bc7475b098af04fae90f37a981945a51bc129288087ec9129f AS build
+FROM node:26.15.0-alpine3.24@sha256:5ad993aa6dbdfde1ee44f2e9d3cfba127e9985815965d4269b7ade77b54a8392 AS build
 WORKDIR /app
 # Node 26 ships no corepack, so install the pnpm that package.json's
 # packageManager pins; it stays in this stage only.
@@ -50,7 +50,7 @@ ENV CONSOLE_WASM_DIR=/console-wasm
 RUN --mount=type=secret,id=SENTRY_AUTH_TOKEN,required=false \
   SENTRY_AUTH_TOKEN="$(cat /run/secrets/SENTRY_AUTH_TOKEN 2>/dev/null)" pnpm build
 
-FROM node:26.14.0-alpine3.24@sha256:0b8e30cad39525bc7475b098af04fae90f37a981945a51bc129288087ec9129f
+FROM node:26.15.0-alpine3.24@sha256:5ad993aa6dbdfde1ee44f2e9d3cfba127e9985815965d4269b7ade77b54a8392
 # Node keeps its own copy of the CA roots apart from Alpine's bundle. Fail the
 # build if either still trusts the compromised eMudhra root (emSign ECC Root
 # CA - G3).
