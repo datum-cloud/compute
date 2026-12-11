@@ -94,6 +94,42 @@ func wdControllerTestInstance(name string) computev1alpha.Instance {
 	}
 }
 
+// TestReconcileInstanceGates_CountsOnlyQuotaDenials checks that an instance
+// whose quota could not be checked is not reported as blocked by quota. Only a
+// QuotaGranted=False decision counts.
+func TestReconcileInstanceGates_CountsOnlyQuotaDenials(t *testing.T) {
+	t.Parallel()
+
+	withQuota := func(name string, status metav1.ConditionStatus, reason string) computev1alpha.Instance {
+		instance := wdControllerTestInstance(name)
+		instance.Status.Conditions = []metav1.Condition{{
+			Type:               computev1alpha.InstanceQuotaGranted,
+			Status:             status,
+			Reason:             reason,
+			LastTransitionTime: metav1.Now(),
+		}}
+		return instance
+	}
+
+	instances := []computev1alpha.Instance{
+		withQuota("denied", metav1.ConditionFalse, computev1alpha.InstanceQuotaGrantedReasonQuotaExceeded),
+		withQuota("unreachable", metav1.ConditionUnknown, computev1alpha.InstanceQuotaGrantedReasonBackendUnavailable),
+		withQuota("unresolvable", metav1.ConditionUnknown, computev1alpha.InstanceQuotaGrantedReasonProjectIDUnresolvable),
+	}
+
+	r := &WorkloadDeploymentReconciler{}
+	_, _, _, quotaBlockedReplicas, _, err := r.reconcileInstanceGates(
+		context.Background(),
+		newProjectFakeClient(),
+		wdControllerTestDeployment(3),
+		instances,
+		nil,
+	)
+
+	require.NoError(t, err)
+	assert.Equal(t, 1, quotaBlockedReplicas, "only the quota denial counts as blocked")
+}
+
 // TestReconcileInstanceGates_NilController_DoesNotPanic is a regression test for
 // the case where an Instance has Programmed=True but Status.Controller is nil.
 //
