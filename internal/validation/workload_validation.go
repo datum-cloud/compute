@@ -13,6 +13,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	metav1validation "k8s.io/apimachinery/pkg/apis/meta/v1/validation"
 	"k8s.io/apimachinery/pkg/labels"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/sets"
 	"k8s.io/apimachinery/pkg/util/validation/field"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -21,6 +22,7 @@ import (
 	computev1alpha "go.datum.net/compute/api/v1alpha"
 	"go.datum.net/compute/pkg/instancetypecatalog"
 	"go.datum.net/compute/pkg/runtimeclass"
+	networkingv1alpha "go.datum.net/network-services-operator/api/v1alpha"
 )
 
 // Great reference:
@@ -44,8 +46,37 @@ func ValidateWorkloadUpdate(w, oldWorkload *computev1alpha.Workload, opts Worklo
 	allErrs := validateWorkloadSpec(w.Spec, opts)
 	allErrs = append(allErrs, validateWorkloadImages(w, oldWorkload)...)
 	allErrs = append(allErrs, validateWorkloadSpecUpdate(w.Spec, oldWorkload.Spec, field.NewPath("spec"), opts)...)
+	allErrs = append(allErrs, validateWorkloadNetworksUpdate(w, oldWorkload)...)
 
 	return allErrs
+}
+
+func validateWorkloadNetworksUpdate(w, oldWorkload *computev1alpha.Workload) field.ErrorList {
+	interfaces := w.Spec.Template.Spec.NetworkInterfaces
+	oldInterfaces := oldWorkload.Spec.Template.Spec.NetworkInterfaces
+	interfacesPath := field.NewPath("spec", "template", "spec", "networkInterfaces")
+
+	var allErrs field.ErrorList
+	for i := range min(len(interfaces), len(oldInterfaces)) {
+		network := attachedNetwork(interfaces[i].Network, w.Namespace)
+		oldNetwork := attachedNetwork(oldInterfaces[i].Network, oldWorkload.Namespace)
+		if network == oldNetwork {
+			continue
+		}
+		allErrs = append(allErrs, field.Forbidden(interfacesPath.Index(i).Child("network"), fmt.Sprintf(
+			"may not be changed from %q to %q, because a workload's instances cannot move to a different network; create a new workload attached to %q instead",
+			oldNetwork, network, network,
+		)))
+	}
+	return allErrs
+}
+
+func attachedNetwork(ref networkingv1alpha.NetworkRef, workloadNamespace string) types.NamespacedName {
+	namespace := ref.Namespace
+	if namespace == "" {
+		namespace = workloadNamespace
+	}
+	return types.NamespacedName{Namespace: namespace, Name: ref.Name}
 }
 
 // validateWorkloadImages checks that each sandbox container image has a
