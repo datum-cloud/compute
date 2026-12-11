@@ -41,6 +41,7 @@ permissions:
     skills: false
 
 overrides:
+  dompurify: ^3.5.1
   '@module-federation/dts-plugin>undici': ^7.30.1
   '@module-federation/dts-plugin>ws': ^8.23.0
   minimatch: 11.0.10
