@@ -36,10 +36,15 @@ func placement(name string, min int32, max *int32, metrics ...computev1alpha.Met
 	}
 }
 
-func cpu(percent int32) computev1alpha.MetricSpec {
+const (
+	flagMin = "min"
+	flagMax = "max"
+)
+
+func cpu70() computev1alpha.MetricSpec {
 	return computev1alpha.MetricSpec{Resource: &computev1alpha.ResourceMetricSource{
 		Name:   corev1.ResourceCPU,
-		Target: computev1alpha.MetricTarget{AverageUtilization: ptr.To(percent)},
+		Target: computev1alpha.MetricTarget{AverageUtilization: ptr.To[int32](70)},
 	}}
 }
 
@@ -128,7 +133,7 @@ func run(t *testing.T, f *fixture, flags map[string]string) (string, error) {
 		return v
 	}
 	err := scaleWorkload(context.Background(), f.client, cmd, "proj", testWorkload,
-		get("min"), get("max"), get("cpu-percent"), get("memory-percent"))
+		get(flagMin), get(flagMax), get("cpu-percent"), get("memory-percent"))
 	return out.String(), err
 }
 
@@ -144,7 +149,7 @@ func TestScale_PatchesOnlyTheReplicaCountThatChanges(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t, placement("dfw", 1, nil))
 
-	out, err := run(t, f, map[string]string{"min": "2"})
+	out, err := run(t, f, map[string]string{flagMin: "2"})
 	require.NoError(t, err)
 
 	require.Len(t, f.patches, 1)
@@ -161,7 +166,7 @@ func TestScale_SkipsPlacementsAlreadyAtTheTarget(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t, placement("dfw", 2, nil), placement("ams", 1, nil), placement("sin", 3, nil))
 
-	_, err := run(t, f, map[string]string{"min": "2"})
+	_, err := run(t, f, map[string]string{flagMin: "2"})
 	require.NoError(t, err)
 
 	require.Len(t, f.patches, 1)
@@ -180,7 +185,7 @@ func TestScale_EnablesAutoscaling(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t, placement("dfw", 2, nil))
 
-	out, err := run(t, f, map[string]string{"max": "10", "cpu-percent": "70"})
+	out, err := run(t, f, map[string]string{flagMax: "10", "cpu-percent": "70"})
 	require.NoError(t, err)
 
 	require.Len(t, f.patches, 1)
@@ -193,15 +198,15 @@ func TestScale_EnablesAutoscaling(t *testing.T) {
 	}, f.patches[0])
 	got := f.stored(t).Spec.Placements[0].ScaleSettings
 	assert.Equal(t, ptr.To[int32](10), got.MaxReplicas)
-	assert.Equal(t, []computev1alpha.MetricSpec{cpu(70)}, got.Metrics)
+	assert.Equal(t, []computev1alpha.MetricSpec{cpu70()}, got.Metrics)
 	assert.Contains(t, out, "min=2, max=10 (cpu@70%)")
 }
 
 func TestScale_ChangesTheMaxOfAnAutoscaledPlacement(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t, placement("dfw", 2, ptr.To[int32](5), cpu(70)))
+	f := newFixture(t, placement("dfw", 2, ptr.To[int32](5), cpu70()))
 
-	_, err := run(t, f, map[string]string{"max": "8"})
+	_, err := run(t, f, map[string]string{flagMax: "8"})
 	require.NoError(t, err)
 
 	require.Len(t, f.patches, 1)
@@ -213,9 +218,9 @@ func TestScale_ChangesTheMaxOfAnAutoscaledPlacement(t *testing.T) {
 
 func TestScale_DisablesAutoscaling(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t, placement("dfw", 2, ptr.To[int32](5), cpu(70)))
+	f := newFixture(t, placement("dfw", 2, ptr.To[int32](5), cpu70()))
 
-	_, err := run(t, f, map[string]string{"max": "0"})
+	_, err := run(t, f, map[string]string{flagMax: "0"})
 	require.NoError(t, err)
 
 	require.Len(t, f.patches, 1)
@@ -231,7 +236,7 @@ func TestScale_DisablesAutoscaling(t *testing.T) {
 
 func TestScale_ChangesOnlyTheTargetMetric(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t, placement("dfw", 2, ptr.To[int32](5), cpu(70)))
+	f := newFixture(t, placement("dfw", 2, ptr.To[int32](5), cpu70()))
 
 	_, err := run(t, f, map[string]string{"cpu-percent": "50"})
 	require.NoError(t, err)
@@ -249,7 +254,7 @@ func TestScale_NothingToChange(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t, placement("dfw", 2, nil), placement("ams", 2, nil))
 
-	out, err := run(t, f, map[string]string{"min": "2"})
+	out, err := run(t, f, map[string]string{flagMin: "2"})
 	require.NoError(t, err)
 
 	assert.Empty(t, f.patches)
@@ -267,7 +272,7 @@ func TestScale_FailsWhenPlacementsWereReordered(t *testing.T) {
 		require.NoError(t, c.Update(ctx, &w))
 	}
 
-	_, err := run(t, f, map[string]string{"min": "2"})
+	_, err := run(t, f, map[string]string{flagMin: "2"})
 	require.ErrorContains(t, err, "updating workload")
 
 	got := f.stored(t).Spec.Placements
@@ -281,7 +286,7 @@ func TestScale_RejectsInvalidSettingsWithoutWriting(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t, placement("dfw", 2, nil))
 
-	_, err := run(t, f, map[string]string{"max": "10"})
+	_, err := run(t, f, map[string]string{flagMax: "10"})
 	require.ErrorContains(t, err, `placement "dfw"`)
 	assert.Empty(t, f.patches)
 }
@@ -289,7 +294,7 @@ func TestScale_RejectsInvalidSettingsWithoutWriting(t *testing.T) {
 func TestScale_WorkloadNotFound(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
-	cmd, _ := scaleCmd(t, map[string]string{"min": "2"})
+	cmd, _ := scaleCmd(t, map[string]string{flagMin: "2"})
 
 	err := scaleWorkload(context.Background(), f.client, cmd, "proj", "missing", 2, 0, 0, 0)
 	require.EqualError(t, err, `workload "missing" not found in project proj`)

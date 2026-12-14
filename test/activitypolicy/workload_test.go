@@ -45,7 +45,9 @@ func TestWorkloadUserActions(t *testing.T) {
 	// workload_update_test.go for the summaries that name the change.
 	specJSONPatch := workloadAudit("patch", "alice@example.com", 200, "")
 	specJSONPatch["requestObject"] = jsonPatch(
-		map[string]any{"op": "replace", "path": "/spec/template/spec/runtime/sandbox/containers/0/image", "value": "nginx:1.27"},
+		map[string]any{
+			"op": "replace", "path": "/spec/template/spec/runtime/sandbox/containers/0/image", "value": "nginx:1.27",
+		},
 		map[string]any{"op": "replace", "path": "/spec/placements/0/scaleSettings/minReplicas", "value": float64(2)},
 	)
 

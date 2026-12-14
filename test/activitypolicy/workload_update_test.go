@@ -72,20 +72,32 @@ func op(operation, path string, value any) map[string]any {
 	return o
 }
 
+const (
+	containerEnv     = "/spec/template/spec/runtime/sandbox/containers/0/env"
+	secondImage      = "/spec/template/spec/runtime/sandbox/containers/1/image"
+	instanceTypePath = "/spec/template/spec/runtime/resources/instanceType"
+	minReplicasPath  = "/spec/placements/0/scaleSettings/minReplicas"
+)
+
 func TestWorkloadUpdatesNameTheChange(t *testing.T) {
 	const containerImage = "/spec/template/spec/runtime/sandbox/containers/0/image"
 
 	twoContainers := storedWorkload()
-	spec(twoContainers)["template"].(map[string]any)["spec"].(map[string]any)["runtime"].(map[string]any)["sandbox"].(map[string]any)["containers"] = []any{
+	runtime := spec(twoContainers)["template"].(map[string]any)["spec"].(map[string]any)["runtime"].(map[string]any)
+	runtime["sandbox"].(map[string]any)["containers"] = []any{
 		map[string]any{"name": "app", "image": "ghcr.io/example/web:v2"},
 		map[string]any{"name": "proxy", "image": "ghcr.io/example/proxy:v9"},
 	}
 	oneReplica := storedWorkload()
 	placements(oneReplica)[0].(map[string]any)["scaleSettings"] = map[string]any{"minReplicas": float64(1)}
 	autoscaled := storedWorkload()
-	placements(autoscaled)[0].(map[string]any)["scaleSettings"] = map[string]any{"minReplicas": float64(2), "maxReplicas": float64(5)}
+	placements(autoscaled)[0].(map[string]any)["scaleSettings"] = map[string]any{
+		"minReplicas": float64(2), "maxReplicas": float64(5),
+	}
 	fixedMax := storedWorkload()
-	placements(fixedMax)[0].(map[string]any)["scaleSettings"] = map[string]any{"minReplicas": float64(3), "maxReplicas": float64(3)}
+	placements(fixedMax)[0].(map[string]any)["scaleSettings"] = map[string]any{
+		"minReplicas": float64(3), "maxReplicas": float64(3),
+	}
 	twoPlacements := storedWorkload()
 	spec(twoPlacements)["placements"] = append(placements(twoPlacements), map[string]any{
 		"name":          "eu",
@@ -99,12 +111,12 @@ func TestWorkloadUpdatesNameTheChange(t *testing.T) {
 	}{
 		// datumctl patch --type json, as seen on staging.
 		"json patch adding env vars": {
-			workloadWrite("patch", jsonPatch(op("add", "/spec/template/spec/runtime/sandbox/containers/0/env",
+			workloadWrite("patch", jsonPatch(op("add", containerEnv,
 				[]any{map[string]any{"name": "GREETING", "value": "hello"}})), storedWorkload()),
 			"alice@example.com updated the environment variables of workload web",
 		},
 		"json patch removing an env var": {
-			workloadWrite("patch", jsonPatch(op("remove", "/spec/template/spec/runtime/sandbox/containers/0/env/1", nil)), storedWorkload()),
+			workloadWrite("patch", jsonPatch(op("remove", containerEnv+"/1", nil)), storedWorkload()),
 			"alice@example.com updated the environment variables of workload web",
 		},
 		"json patch of envFrom": {
@@ -114,31 +126,33 @@ func TestWorkloadUpdatesNameTheChange(t *testing.T) {
 		},
 		// curl with a JSON patch, as seen on staging.
 		"json patch of min replicas": {
-			workloadWrite("patch", jsonPatch(op("replace", "/spec/placements/0/scaleSettings/minReplicas", float64(2))), storedWorkload()),
+			workloadWrite("patch", jsonPatch(op("replace", minReplicasPath, float64(2))), storedWorkload()),
 			"alice@example.com scaled workload web to 2 replicas in placement default",
 		},
 		"json patch to one replica": {
-			workloadWrite("patch", jsonPatch(op("replace", "/spec/placements/0/scaleSettings/minReplicas", float64(1))), oneReplica),
+			workloadWrite("patch", jsonPatch(op("replace", minReplicasPath, float64(1))), oneReplica),
 			"alice@example.com scaled workload web to 1 replica in placement default",
 		},
 		"json patch of max replicas": {
-			workloadWrite("patch", jsonPatch(op("add", "/spec/placements/0/scaleSettings/maxReplicas", float64(5))), autoscaled),
+			workloadWrite("patch", jsonPatch(op("add", "/spec/placements/0/scaleSettings/maxReplicas", float64(5))),
+				autoscaled),
 			"alice@example.com scaled workload web to between 2 and 5 replicas in placement default",
 		},
 		"json patch of equal min and max": {
 			workloadWrite("patch", jsonPatch(
-				op("replace", "/spec/placements/0/scaleSettings/minReplicas", float64(3)),
+				op("replace", minReplicasPath, float64(3)),
 				op("replace", "/spec/placements/0/scaleSettings/maxReplicas", float64(3)),
 			), fixedMax),
 			"alice@example.com scaled workload web to 3 replicas in placement default",
 		},
 		"json patch of the second placement": {
-			workloadWrite("patch", jsonPatch(op("replace", "/spec/placements/1/scaleSettings/minReplicas", float64(4))), twoPlacements),
+			workloadWrite("patch", jsonPatch(op("replace", "/spec/placements/1/scaleSettings/minReplicas", float64(4))),
+				twoPlacements),
 			"alice@example.com scaled workload web to 4 replicas in placement eu",
 		},
 		"json patch scaling two placements": {
 			workloadWrite("patch", jsonPatch(
-				op("replace", "/spec/placements/0/scaleSettings/minReplicas", float64(2)),
+				op("replace", minReplicasPath, float64(2)),
 				op("replace", "/spec/placements/1/scaleSettings/minReplicas", float64(4)),
 			), twoPlacements),
 			"alice@example.com scaled workload web",
@@ -148,13 +162,13 @@ func TestWorkloadUpdatesNameTheChange(t *testing.T) {
 			"alice@example.com changed the image of workload web to ghcr.io/example/web:v2",
 		},
 		"json patch of one of two images": {
-			workloadWrite("patch", jsonPatch(op("replace", "/spec/template/spec/runtime/sandbox/containers/1/image", "ghcr.io/example/proxy:v9")), twoContainers),
+			workloadWrite("patch", jsonPatch(op("replace", secondImage, "ghcr.io/example/proxy:v9")), twoContainers),
 			"alice@example.com changed the image of container proxy in workload web to ghcr.io/example/proxy:v9",
 		},
 		"json patch of two images": {
 			workloadWrite("patch", jsonPatch(
 				op("replace", containerImage, "ghcr.io/example/web:v2"),
-				op("replace", "/spec/template/spec/runtime/sandbox/containers/1/image", "ghcr.io/example/proxy:v9"),
+				op("replace", secondImage, "ghcr.io/example/proxy:v9"),
 			), twoContainers),
 			"alice@example.com changed the images of workload web",
 		},
@@ -167,7 +181,8 @@ func TestWorkloadUpdatesNameTheChange(t *testing.T) {
 			"alice@example.com changed the image of workload web to ghcr.io/example/web:v2",
 		},
 		"json patch of the instance type": {
-			workloadWrite("patch", jsonPatch(op("replace", "/spec/template/spec/runtime/resources/instanceType", "datumcloud/d1-standard-2")), storedWorkload()),
+			workloadWrite("patch", jsonPatch(op("replace", instanceTypePath, "datumcloud/d1-standard-2")),
+				storedWorkload()),
 			"alice@example.com changed the instance type of workload web to datumcloud/d1-standard-2",
 		},
 		"merge patch of the instance type": {
@@ -178,7 +193,9 @@ func TestWorkloadUpdatesNameTheChange(t *testing.T) {
 		},
 		"json patch adding a placement": {
 			workloadWrite("patch", jsonPatch(op("add", "/spec/placements/-", map[string]any{
-				"name": "eu", "locations": []any{map[string]any{"name": "eu-west-1"}}, "scaleSettings": map[string]any{"minReplicas": float64(1)},
+				"name":          "eu",
+				"locations":     []any{map[string]any{"name": "eu-west-1"}},
+				"scaleSettings": map[string]any{"minReplicas": float64(1)},
 			})), twoPlacements),
 			"alice@example.com added placement eu to workload web",
 		},
@@ -187,11 +204,15 @@ func TestWorkloadUpdatesNameTheChange(t *testing.T) {
 			"alice@example.com removed a placement from workload web",
 		},
 		"json patch removing two placements": {
-			workloadWrite("patch", jsonPatch(op("remove", "/spec/placements/2", nil), op("remove", "/spec/placements/1", nil)), storedWorkload()),
+			workloadWrite("patch", jsonPatch(
+				op("remove", "/spec/placements/2", nil),
+				op("remove", "/spec/placements/1", nil),
+			), storedWorkload()),
 			"alice@example.com removed 2 placements from workload web",
 		},
 		"json patch of a placement's locations": {
-			workloadWrite("patch", jsonPatch(op("add", "/spec/placements/0/locations/-", map[string]any{"name": "us-west-1"})), storedWorkload()),
+			workloadWrite("patch", jsonPatch(op("add", "/spec/placements/0/locations/-",
+				map[string]any{"name": "us-west-1"})), storedWorkload()),
 			"alice@example.com changed the locations of workload web",
 		},
 	} {
@@ -235,12 +256,14 @@ func TestWorkloadRestarts(t *testing.T) {
 			"alice@example.com restarted workload web",
 		},
 		"json patch of restartedAt": {
-			workloadWrite("patch", jsonPatch(op("add", "/spec/template/metadata/annotations/compute.datumapis.com~1restartedAt", "2026-01-02T15:04:04Z")),
+			workloadWrite("patch", jsonPatch(op("add",
+				"/spec/template/metadata/annotations/compute.datumapis.com~1restartedAt", "2026-01-02T15:04:04Z")),
 				restarted("2026-01-02T15:04:04Z")),
 			"alice@example.com restarted workload web",
 		},
 		"json patch adding the template annotations": {
-			workloadWrite("patch", jsonPatch(op("add", "/spec/template/metadata/annotations", map[string]any{restartedAt: "2026-01-02T15:04:04Z"})),
+			workloadWrite("patch", jsonPatch(op("add", "/spec/template/metadata/annotations",
+				map[string]any{restartedAt: "2026-01-02T15:04:04Z"})),
 				restarted("2026-01-02T15:04:04Z")),
 			"alice@example.com restarted workload web",
 		},
@@ -256,7 +279,8 @@ func TestWorkloadRestarts(t *testing.T) {
 			"alice@example.com restarted workload web in us-east-1",
 		},
 		"location restart by json patch": {
-			workloadWrite("patch", jsonPatch(op("add", "/metadata/annotations/location-restart.compute.datumapis.com~1us-east-1", "2026-01-02T15:04:05Z")),
+			workloadWrite("patch", jsonPatch(op("add",
+				"/metadata/annotations/location-restart.compute.datumapis.com~1us-east-1", "2026-01-02T15:04:05Z")),
 				storedWorkload()),
 			"alice@example.com restarted workload web in us-east-1",
 		},
@@ -295,32 +319,46 @@ func TestWorkloadUpdatesThatCannotBeToldApart(t *testing.T) {
 		"merge patch replacing the placements": workloadWrite("patch", map[string]any{"spec": map[string]any{
 			"placements": spec(full)["placements"],
 		}}, full),
-		"merge patch replacing the containers": workloadWrite("patch", map[string]any{"spec": map[string]any{"template": map[string]any{
-			"spec": map[string]any{"runtime": map[string]any{"sandbox": map[string]any{"containers": containers(full)}}},
-		}}}, full),
-		"merge patch of the instance type and the containers": workloadWrite("patch", map[string]any{"spec": map[string]any{"template": map[string]any{
-			"spec": map[string]any{"runtime": map[string]any{
-				"resources": map[string]any{"instanceType": "datumcloud/d1-standard-2"},
-				"sandbox":   map[string]any{"containers": containers(full)},
+		"merge patch replacing the containers": workloadWrite("patch", map[string]any{
+			"spec": map[string]any{"template": map[string]any{
+				"spec": map[string]any{"runtime": map[string]any{"sandbox": map[string]any{
+					"containers": containers(full),
+				}}},
 			}},
-		}}}, full),
-		"merge patch of restartedAt and the image": workloadWrite("patch", map[string]any{"spec": map[string]any{"template": map[string]any{
-			"metadata": map[string]any{"annotations": map[string]any{"compute.datumapis.com/restartedAt": "2026-01-02T15:04:04Z"}},
-			"spec":     map[string]any{"runtime": map[string]any{"sandbox": map[string]any{"containers": containers(full)}}},
-		}}}, full),
+		}, full),
+		"merge patch of the instance type and the containers": workloadWrite("patch", map[string]any{
+			"spec": map[string]any{"template": map[string]any{
+				"spec": map[string]any{"runtime": map[string]any{
+					"resources": map[string]any{"instanceType": "datumcloud/d1-standard-2"},
+					"sandbox":   map[string]any{"containers": containers(full)},
+				}},
+			}},
+		}, full),
+		"merge patch of restartedAt and the image": workloadWrite("patch", map[string]any{
+			"spec": map[string]any{"template": map[string]any{
+				"metadata": map[string]any{"annotations": map[string]any{
+					"compute.datumapis.com/restartedAt": "2026-01-02T15:04:04Z",
+				}},
+				"spec": map[string]any{"runtime": map[string]any{"sandbox": map[string]any{
+					"containers": containers(full),
+				}}},
+			}},
+		}, full),
 		"json patch of the image and env": workloadWrite("patch", jsonPatch(
 			op("replace", containerImage, "ghcr.io/example/web:v2"),
-			op("add", "/spec/template/spec/runtime/sandbox/containers/0/env", []any{}),
+			op("add", containerEnv, []any{}),
 		), full),
 		"json patch of scale and image": workloadWrite("patch", jsonPatch(
-			op("replace", "/spec/placements/0/scaleSettings/minReplicas", float64(2)),
+			op("replace", minReplicasPath, float64(2)),
 			op("replace", containerImage, "ghcr.io/example/web:v2"),
 		), full),
 		"json patch removing the image":       workloadWrite("patch", jsonPatch(op("remove", containerImage, nil)), full),
 		"json patch replacing the whole spec": workloadWrite("patch", jsonPatch(op("replace", "/spec", spec(full))), full),
-		"json patch of scale metrics":         workloadWrite("patch", jsonPatch(op("add", "/spec/placements/0/scaleSettings/metrics", []any{})), full),
+		"json patch of scale metrics": workloadWrite("patch", jsonPatch(
+			op("add", "/spec/placements/0/scaleSettings/metrics", []any{}),
+		), full),
 		"json patch moving an env var into the image": workloadWrite("patch", jsonPatch(map[string]any{
-			"op": "move", "from": "/spec/template/spec/runtime/sandbox/containers/0/env/0/value", "path": containerImage,
+			"op": "move", "from": containerEnv + "/0/value", "path": containerImage,
 		}), full),
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -333,7 +371,7 @@ func TestWorkloadUpdatesThatCannotBeToldApart(t *testing.T) {
 }
 
 func TestWorkloadUpdateNoiseIsNotRecorded(t *testing.T) {
-	envPatch := jsonPatch(op("add", "/spec/template/spec/runtime/sandbox/containers/0/env",
+	envPatch := jsonPatch(op("add", containerEnv,
 		[]any{map[string]any{"name": "GREETING", "value": "hello"}}))
 	scalePatch := jsonPatch(op("replace", "/spec/placements/0/scaleSettings/minReplicas", float64(2)))
 	locationRestart := map[string]any{"metadata": map[string]any{"annotations": map[string]any{
@@ -347,7 +385,8 @@ func TestWorkloadUpdateNoiseIsNotRecorded(t *testing.T) {
 	}
 	dryRun := func(verb string, request any) map[string]any {
 		audit := workloadWrite(verb, request, storedWorkload())
-		audit["requestURI"] = "/apis/compute.datumapis.com/v1alpha/namespaces/default/workloads/web?dryRun=All&fieldManager=kubectl-patch"
+		audit["requestURI"] = "/apis/compute.datumapis.com/v1alpha/namespaces/default/workloads/web" +
+			"?dryRun=All&fieldManager=kubectl-patch"
 		return audit
 	}
 	refused := func(verb string, request any) map[string]any {
@@ -355,6 +394,12 @@ func TestWorkloadUpdateNoiseIsNotRecorded(t *testing.T) {
 		audit["responseStatus"] = map[string]any{"code": float64(422)}
 		return audit
 	}
+
+	testEnv := workloadWrite("patch", jsonPatch(op("test", containerEnv+"/0/name", "GREETING")), storedWorkload())
+	teamAnnotation := workloadWrite("patch", map[string]any{
+		"metadata": map[string]any{"annotations": map[string]any{"team": "web"}},
+	}, storedWorkload())
+	locationUpdate := workloadWrite("update", map[string]any{"metadata": locationRestart["metadata"]}, storedWorkload())
 
 	for name, audit := range map[string]map[string]any{
 		"env json patch by compute":         byCompute("patch", envPatch),
@@ -366,9 +411,9 @@ func TestWorkloadUpdateNoiseIsNotRecorded(t *testing.T) {
 		"dry-run full update":               dryRun("update", storedWorkload()),
 		"refused scale json patch":          refused("patch", scalePatch),
 		"refused location restart":          refused("patch", locationRestart),
-		"json patch test of an env var":     workloadWrite("patch", jsonPatch(op("test", "/spec/template/spec/runtime/sandbox/containers/0/env/0/name", "GREETING")), storedWorkload()),
-		"other annotation merge patch":      workloadWrite("patch", map[string]any{"metadata": map[string]any{"annotations": map[string]any{"team": "web"}}}, storedWorkload()),
-		"location restart in a full update": workloadWrite("update", map[string]any{"metadata": locationRestart["metadata"]}, storedWorkload()),
+		"json patch test of an env var":     testEnv,
+		"other annotation merge patch":      teamAnnotation,
+		"location restart in a full update": locationUpdate,
 	} {
 		t.Run(name, func(t *testing.T) {
 			if rule, summary := summarize(t, loadPolicy(t, workloadPolicy), audit); rule != "" {
