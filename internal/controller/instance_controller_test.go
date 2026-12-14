@@ -1679,6 +1679,40 @@ func TestReconcileQuotaFailureModes(t *testing.T) {
 		assert.Equal(t, unauthorizedBefore+1, evalFailures(quota.ReasonBackendUnauthorized))
 	})
 
+	t.Run("FM-2j: a failed project lookup keeps a grant and counts as project_lookup_unavailable", func(t *testing.T) {
+		fakeRecorder := newCapturingEventRecorder(10)
+		r, projectClient := newReconcilerForInstance(t, makeGrantedInstance(3, 3), interceptor.Funcs{}, fakeRecorder)
+		r.projectIDForInstance = func(_ context.Context, _ multicluster.ClusterName, _ *computev1alpha.Instance) (string, error) {
+			return "", fmt.Errorf("reading edge namespace: %w", errQuotaConnRefused)
+		}
+		lookupBefore := evalFailures(quota.ReasonProjectLookupUnavailable)
+		unresolvableBefore := evalFailures(quota.ReasonProjectIDUnresolvable)
+
+		_, err := r.Reconcile(context.Background(), reconcileReq())
+		require.Error(t, err)
+
+		var updated computev1alpha.Instance
+		require.NoError(t, projectClient.Get(context.Background(),
+			types.NamespacedName{Namespace: testNS, Name: testInstance}, &updated))
+
+		quotaCond := apimeta.FindStatusCondition(updated.Status.Conditions, computev1alpha.InstanceQuotaGranted)
+		require.NotNil(t, quotaCond)
+		assert.Equal(t, metav1.ConditionTrue, quotaCond.Status,
+			"a failed lookup is not an answer, so the grant stands")
+		assert.Contains(t, quotaCond.Message, "could not be re-checked")
+
+		assert.Equal(t, lookupBefore+1, evalFailures(quota.ReasonProjectLookupUnavailable),
+			"a lookup that keeps a grant has its own label, so operators can alert on it")
+		assert.Equal(t, unresolvableBefore, evalFailures(quota.ReasonProjectIDUnresolvable),
+			"project_id_unresolvable is left to a missing identity label, which drops the grant")
+		select {
+		case event := <-fakeRecorder.Events:
+			assert.Contains(t, event, computev1alpha.InstanceQuotaGrantedReasonProjectIDUnresolvable)
+		default:
+			t.Error("expected a Warning event for the failed lookup, got none")
+		}
+	})
+
 	// FM-4/FM-5: 404 on Create maps to NamespaceNotFound when the claim namespace
 	// is known (the more common case for project-exists-but-namespace-absent), and
 	// to ProjectNotFound when the namespace itself is empty (project CP path missing).
@@ -2017,9 +2051,17 @@ func TestReconcileQuotaFailureModes(t *testing.T) {
 		r.finalizers = finalizer.NewFinalizers()
 		require.NoError(t, r.finalizers.Register(instanceControllerFinalizer, r))
 
+		unresolvableBefore := testutil.ToFloat64(quota.EvalFailuresTotal.WithLabelValues(quota.ReasonProjectIDUnresolvable))
+		lookupBefore := testutil.ToFloat64(quota.EvalFailuresTotal.WithLabelValues(quota.ReasonProjectLookupUnavailable))
+
 		_, err := r.Reconcile(context.Background(), reconcileReq())
 		require.Error(t, err, "unresolvable identity must surface as an error, not a silent PendingEvaluation park")
 		require.ErrorIs(t, err, errProjectIdentityUnresolvable)
+		assert.Equal(t, unresolvableBefore+1,
+			testutil.ToFloat64(quota.EvalFailuresTotal.WithLabelValues(quota.ReasonProjectIDUnresolvable)))
+		assert.Equal(t, lookupBefore,
+			testutil.ToFloat64(quota.EvalFailuresTotal.WithLabelValues(quota.ReasonProjectLookupUnavailable)),
+			"a missing label is an answer, not a failed lookup")
 
 		var updated computev1alpha.Instance
 		require.NoError(t, projectClient.Get(context.Background(),

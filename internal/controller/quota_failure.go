@@ -41,6 +41,14 @@ var (
 		reason: computev1alpha.InstanceQuotaGrantedReasonProjectIDUnresolvable,
 		metric: quotametrics.ReasonProjectIDUnresolvable,
 	}
+	// quotaProjectLookupUnavailable is a project lookup that got no answer. It keeps
+	// the reason of a missing identity label, but has its own metric label:
+	// it keeps a grant while a missing label drops it, so operators alert on
+	// the two differently.
+	quotaProjectLookupUnavailable = quotaFailureKind{
+		reason: computev1alpha.InstanceQuotaGrantedReasonProjectIDUnresolvable,
+		metric: quotametrics.ReasonProjectLookupUnavailable,
+	}
 )
 
 // quotaBackendUnreachable reports whether err means no answer came back: a
