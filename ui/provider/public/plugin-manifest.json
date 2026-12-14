@@ -1,6 +1,6 @@
 {
   "name": "workloads.staff-portal.datumapis.com",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "sdk": {
     "name": "@datum-cloud/portal-plugin-sdk",
     "range": "^1.0.0"

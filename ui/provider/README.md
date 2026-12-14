@@ -50,14 +50,45 @@ Built for a staff member fielding "why isn't my workload starting" / "what's
 wrong with this workload" from a customer, not for general browsing —
 Overview and Instances surface raw conditions (type/status/reason/message),
 placements, network assignments, and scheduling gates, not just a coarse
-health enum. The Logs tab queries o11y Loki (ALB access logs plus instance
-stdout) through the project control-plane proxy. Metrics charts CPU, memory,
-network, and (when published) ALB traffic via staff-portal `POST /api/metrics`.
-Events stays an honest "Coming Soon" placeholder. YAML dumps the raw resource
-(minus `metadata.managedFields`) as an escape hatch. All data is read
-client-side, polled via `refetchInterval` (`src/lib/api.ts`) through
-staff-portal's own same-origin proxy — no new credential, no plugin-owned
-backend.
+health enum. Activity and Audit Logs are datum-ui's own explorers
+(`@datum-cloud/datum-ui/activity` and `/logs`, the same ones staff-portal's
+project Activity pages use), limited to this workload's compute objects
+(`src/lib/activity-sources.ts`):
+
+- **Activity**: the workload's UID, with related activities
+  (`'<uid>' in spec.relatedUIDs`), so instance activities that link their
+  workload show too. An instance page filters by kind and exact name, since
+  its activities come from edge-cluster events whose Instance UID isn't the
+  control plane's. The signed-in staff member's own changes read "You": the
+  host passes every exposed page a `currentUser` prop (`{ uid?, email? }`,
+  datum-ui's `ActivityCurrentUser`), which the Activity feed gets. On hosts that
+  don't pass it yet, every actor shows by name.
+- **Audit Logs**: a fixed CEL filter on `objectRef` (compute group, name or
+  name prefix), applied to the rows and the facet counts.
+
+The Logs tab queries o11y Loki (ALB access logs plus instance stdout)
+through the project control-plane proxy. Metrics charts CPU, memory,
+network, and (when published) ALB traffic via staff-portal
+`POST /api/metrics`. YAML dumps the raw resource (minus
+`metadata.managedFields`) as an escape hatch. All data is read client-side
+through staff-portal's own same-origin proxy (`/api/internal`, whose JSON
+envelope `unwrapProxyFetch` strips for datum-ui's clients) — no new
+credential, no plugin-owned backend.
+
+### Looking like staff-portal
+
+These pages render inside staff-portal's own project layout, so they copy
+its page anatomy: its page header (`src/components/page-header.tsx`), its
+segmented tab strip (`tab-strip.tsx`, with the open tab in `?tab=`), its
+section cards and description lists (`section-card.tsx`, `detail-list.tsx`)
+and its card list tables (`list-table.tsx`), using the host's own class
+strings so they resolve against its compiled CSS (see `../CLAUDE.md`).
+Audit Logs fills the page below the tabs as the host's does, through the
+host's page-fill contract: the tab marks itself `data-page-fill` as a
+growing flex column with `contain: size`, and staff-portal's plugin outlet
+passes the marker up so the page grows to the bottom of the viewport. On
+hosts that predate the contract `src/lib/use-page-fill.ts` measures its top
+instead. No other tab sets the marker.
 
 ## Local dev
 

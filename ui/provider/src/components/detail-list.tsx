@@ -1,51 +1,58 @@
 /**
- * Field list — ported from `ui/consumer/src/components/detail-list.tsx`
- * (matches cloud-portal's `app/components/list/list.tsx`: datum-ui `CardField`
- * rows so a list inside a `sectioned` Card lines up with neighbouring cards).
+ * Key/value rows in the style of staff-portal's `DescriptionList`
+ * (`app/components/description-list/`): a label column and a value column
+ * with a divider between rows on desktop, label above value on mobile.
  */
 import { Badge } from '@datum-cloud/datum-ui/badge';
-import { CardField, CardFieldLabel, CardFieldValue } from '@datum-cloud/datum-ui/card';
 import { cn } from '@datum-cloud/datum-ui/utils';
+import { Fragment } from 'react';
 
 export interface DetailListItem {
   label: React.ReactNode;
   content: React.ReactNode;
   hidden?: boolean;
-  className?: string;
 }
 
 export function DetailList({
   items,
+  labelWidth = '25%',
   className,
-  itemClassName,
-  labelClassName,
-  labelWidth,
 }: {
   items: DetailListItem[];
-  className?: string;
-  itemClassName?: string;
-  labelClassName?: string;
-  /**
-   * Fixed label column (e.g. `7rem`) instead of the default 50/50 split, for
-   * narrow cards where values would otherwise wrap. Inline style because
-   * this plugin can't ship arbitrary-value Tailwind classes (ui/CLAUDE.md).
-   */
+  /** Width of the label column on desktop. Inline: plugins can't ship arbitrary Tailwind values. */
   labelWidth?: string;
+  className?: string;
 }) {
-  const itemStyle = labelWidth
-    ? { gridTemplateColumns: `${labelWidth} minmax(0, 1fr)`, columnGap: '1rem' }
-    : undefined;
+  const visible = items.filter((item) => !item.hidden);
   return (
-    <div className={cn('flex flex-col', className)}>
-      {items
-        .filter((item) => !item.hidden)
-        .map((item, index) => (
-          <CardField key={index} className={cn(itemClassName, item.className)} style={itemStyle}>
-            <CardFieldLabel className={labelClassName}>{item.label}</CardFieldLabel>
-            <CardFieldValue className="min-w-0 wrap-break-word">{item.content}</CardFieldValue>
-          </CardField>
-        ))}
-    </div>
+    <dl
+      className={cn('flex flex-col md:grid', className)}
+      style={{ gridTemplateColumns: `${labelWidth} minmax(0, 1fr)` }}>
+      {visible.map((item, index) => {
+        const isLast = index === visible.length - 1;
+        return (
+          <Fragment key={index}>
+            <dt
+              className={cn(
+                'text-muted-foreground text-sm',
+                'pt-3 pb-1',
+                'md:flex md:items-center md:py-2 md:pr-4',
+                !isLast && 'md:border-b'
+              )}>
+              {item.label}
+            </dt>
+            <dd
+              className={cn(
+                'm-0 min-w-0 pb-3 text-sm wrap-break-word',
+                'md:flex md:items-center md:py-2',
+                !isLast && 'border-b md:border-b'
+              )}>
+              {item.content}
+            </dd>
+          </Fragment>
+        );
+      })}
+    </dl>
   );
 }
 

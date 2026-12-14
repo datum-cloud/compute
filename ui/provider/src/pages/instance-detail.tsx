@@ -7,7 +7,9 @@
  * Overview leads with anything wrong on this instance (non-True conditions,
  * scheduling gates, the `Available` condition's message), then its own
  * CPU/memory and full conditions, with the spec and addresses on the side.
- * Logs is the same explorer as the workload's, scoped to this instance.
+ * Activity and Audit Logs are the workload page's explorers limited
+ * to this instance; Logs is the same explorer as the workload's, scoped to
+ * this instance.
  *
  * The instance comes from the workload's instance list (same query and cache
  * as the workload page), so navigating between them doesn't refetch.
@@ -16,30 +18,33 @@ import { ConditionsTable } from '../components/conditions-table';
 import { CopyableMono } from '../components/copyable-mono';
 import { DetailList, StatusBadge } from '../components/detail-list';
 import { SparklineStatCard } from '../components/sparkline-stat-card';
+import { PageHeader } from '../components/page-header';
+import { SectionCard, TitleCount } from '../components/section-card';
 import { ErrorOrRestrictedState, LoadingSkeleton } from '../components/states';
+import { TabStrip, useTabParam } from '../components/tab-strip';
 import { WorkloadLogsExplorer } from '../components/workload-logs';
 import { useWorkloadInstances } from '../lib/api';
+import { useHostCurrentUser, type HostPageProps } from '../lib/current-user';
 import { formatLocationName, useLocationIndex } from '../lib/locations';
 import { cpuUsageQuery, memoryUsageQuery, useInstanceMetricIdentity } from '../lib/metrics-queries';
 import { useRollingLastHour } from '../lib/use-rolling-range';
 import type { Instance, InstanceStatusValue } from '../schema';
-import { Card, CardContent, CardHeader, CardTitle } from '@datum-cloud/datum-ui/card';
+import { Button } from '@datum-cloud/datum-ui/button';
 import { EmptyContent } from '@datum-cloud/datum-ui/empty-content';
-import { PageTitle } from '@datum-cloud/datum-ui/page-title';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@datum-cloud/datum-ui/tabs';
 import { formatDistanceToNowStrict } from 'date-fns';
-import {
-  ArrowLeftIcon,
-  BoxIcon,
-  ListChecksIcon,
-  NetworkIcon,
-  TriangleAlertIcon,
-} from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { TriangleAlertIcon } from 'lucide-react';
+import { lazy, Suspense, useMemo, type ReactNode } from 'react';
 import { Link, useParams } from 'react-router';
 
-const TABS = ['Overview', 'Logs'] as const;
-type Tab = (typeof TABS)[number];
+// datum-ui's Activity and Logs explorers are large; load them with their tab.
+const ResourceActivity = lazy(() =>
+  import('../components/resource-history').then((m) => ({ default: m.ResourceActivity }))
+);
+const ResourceAuditLogs = lazy(() =>
+  import('../components/resource-history').then((m) => ({ default: m.ResourceAuditLogs }))
+);
+
+const TABS = ['Overview', 'Activity', 'Audit Logs', 'Logs'] as const;
 
 function instanceBadgeType(instance: Instance): 'success' | 'warning' | 'danger' | 'muted' {
   if (instance.suspended) return 'muted';
@@ -68,7 +73,7 @@ function InstanceSummary({
       </StatusBadge>
       <span>
         workload{' '}
-        <Link to="../.." relative="path" className="text-primary font-mono hover:underline">
+        <Link to="../.." relative="path">
           {workloadName}
         </Link>
       </span>
@@ -98,27 +103,26 @@ function AttentionCard({ instance }: { instance: Instance }) {
   if (items.length === 0) return null;
 
   return (
-    <Card size="sm" sectioned className="w-full overflow-hidden" data-testid="instance-attention">
-      <CardHeader size="sm" bordered>
-        <CardTitle className="flex items-center gap-2 text-sm">
+    <SectionCard
+      title={
+        <>
           <TriangleAlertIcon className="text-destructive size-4 stroke-2" />
-          Needs attention
-          <span className="text-muted-foreground font-normal">({items.length})</span>
-        </CardTitle>
-      </CardHeader>
-      <CardContent padding="none">
-        <ul className="divide-border divide-y">
-          {items.map((item) => (
-            <li key={item.key} className="flex flex-col gap-0.5 px-4 py-3">
-              <span className="text-sm font-medium">{item.title}</span>
-              {item.detail ? (
-                <p className="text-muted-foreground text-sm whitespace-normal">{item.detail}</p>
-              ) : null}
-            </li>
-          ))}
-        </ul>
-      </CardContent>
-    </Card>
+          Needs attention <TitleCount count={items.length} />
+        </>
+      }
+      contentClassName="px-0 pb-1"
+      testId="instance-attention">
+      <ul className="divide-border divide-y">
+        {items.map((item) => (
+          <li key={item.key} className="flex flex-col gap-0.5 px-4 py-3">
+            <span className="text-sm font-medium">{item.title}</span>
+            {item.detail ? (
+              <p className="text-muted-foreground text-sm whitespace-normal">{item.detail}</p>
+            ) : null}
+          </li>
+        ))}
+      </ul>
+    </SectionCard>
   );
 }
 
@@ -139,79 +143,63 @@ function DetailsCard({
     .join(' · ');
 
   return (
-    <Card size="sm" sectioned className="w-full overflow-hidden" data-testid="instance-details">
-      <CardHeader size="sm" bordered>
-        <CardTitle className="flex items-center gap-2 text-sm">
-          <BoxIcon className="text-secondary size-4 stroke-2" />
-          Details
-        </CardTitle>
-      </CardHeader>
-      <CardContent padding="none">
-        <DetailList
-          labelWidth="7rem"
-          items={[
-            { label: 'Name', content: <CopyableMono value={instance.name} /> },
-            {
-              label: 'Workload',
-              content: <CopyableMono value={workloadName} />,
-            },
-            { label: 'Placement', content: instance.placement ?? '—' },
-            {
-              label: 'Location',
-              content: <span title={instance.location}>{locationLabel}</span>,
-            },
-            { label: 'Instance type', content: instance.instanceType ?? '—' },
-            {
-              label: 'Resources',
-              content: resources || '—',
-              hidden: !resources,
-            },
-            {
-              label: 'Image',
-              content: instance.image ? <CopyableMono value={instance.image} /> : '—',
-            },
-            {
-              label: 'Created',
-              content: (
-                <span title={instance.createdAt.toISOString()}>
-                  {formatDistanceToNowStrict(instance.createdAt, {
-                    addSuffix: true,
-                  })}
-                </span>
-              ),
-            },
-          ]}
-        />
-      </CardContent>
-    </Card>
+    <SectionCard title="Details" testId="instance-details">
+      <DetailList
+        labelWidth="7rem"
+        items={[
+          { label: 'Name', content: <CopyableMono value={instance.name} /> },
+          {
+            label: 'Workload',
+            content: <CopyableMono value={workloadName} />,
+          },
+          { label: 'Placement', content: instance.placement ?? '—' },
+          {
+            label: 'Location',
+            content: <span title={instance.location}>{locationLabel}</span>,
+          },
+          { label: 'Instance type', content: instance.instanceType ?? '—' },
+          {
+            label: 'Resources',
+            content: resources || '—',
+            hidden: !resources,
+          },
+          {
+            label: 'Image',
+            content: instance.image ? <CopyableMono value={instance.image} /> : '—',
+          },
+          {
+            label: 'Created',
+            content: (
+              <span title={instance.createdAt.toISOString()}>
+                {formatDistanceToNowStrict(instance.createdAt, {
+                  addSuffix: true,
+                })}
+              </span>
+            ),
+          },
+        ]}
+      />
+    </SectionCard>
   );
 }
 
 function NetworkCard({ instance }: { instance: Instance }) {
   return (
-    <Card size="sm" sectioned className="w-full overflow-hidden" data-testid="instance-network">
-      <CardHeader size="sm" bordered>
-        <CardTitle className="flex items-center gap-2 text-sm">
-          <NetworkIcon className="text-secondary size-4 stroke-2" />
-          Network
-        </CardTitle>
-      </CardHeader>
-      <CardContent padding="none">
-        <DetailList
-          labelWidth="7rem"
-          items={[
-            {
-              label: 'Internal IP',
-              content: instance.internalIP ? <CopyableMono value={instance.internalIP} /> : '—',
-            },
-            {
-              label: 'External IP',
-              content: instance.externalIP ? <CopyableMono value={instance.externalIP} /> : '—',
-            },
-          ]}
-        />
-      </CardContent>
-    </Card>
+    <SectionCard title="Network" testId="instance-network">
+      <DetailList
+        labelWidth="7rem"
+        items={[
+          {
+            label: 'Internal IP',
+            content: instance.internalIP ? <CopyableMono value={instance.internalIP} /> : '—',
+          },
+          {
+            label: 'External IP',
+            content: instance.externalIP ? <CopyableMono value={instance.externalIP} /> : '—',
+          },
+        ]}
+      />
+    </SectionCard>
   );
 }
 
@@ -234,10 +222,10 @@ function OverviewTab({
   const memoryQuery = projectName && identity ? memoryUsageQuery(projectName, identity) : undefined;
 
   return (
-    <div className="flex flex-col gap-6">
+    <div className="flex flex-col gap-4">
       <AttentionCard instance={instance} />
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-        <div className="flex min-w-0 flex-col gap-6 lg:col-span-2">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+        <div className="flex min-w-0 flex-col gap-4 lg:col-span-2">
           <div className="grid grid-cols-2 gap-3">
             <SparklineStatCard
               title="CPU (cores)"
@@ -264,39 +252,21 @@ function OverviewTab({
             />
           </div>
           {instance.statusMessage ? (
-            <Card size="sm" className="w-full">
-              <CardContent className="flex flex-col gap-1">
-                <span className="text-muted-foreground text-xs font-medium">
-                  Status
-                  {instance.statusReason ? ` · ${instance.statusReason}` : ''}
-                </span>
-                <p className="text-sm whitespace-normal">{instance.statusMessage}</p>
-                <button
-                  type="button"
-                  onClick={onOpenLogs}
-                  className="text-primary w-fit cursor-pointer text-xs hover:underline">
+            <SectionCard
+              title={`Status${instance.statusReason ? ` · ${instance.statusReason}` : ''}`}
+              action={
+                <Button type="secondary" theme="link" size="link" onClick={onOpenLogs}>
                   View logs
-                </button>
-              </CardContent>
-            </Card>
+                </Button>
+              }>
+              <p className="text-sm whitespace-normal">{instance.statusMessage}</p>
+            </SectionCard>
           ) : null}
-          <Card
-            size="sm"
-            sectioned
-            className="w-full overflow-hidden"
-            data-testid="instance-conditions">
-            <CardHeader size="sm" bordered>
-              <CardTitle className="flex items-center gap-2 text-sm">
-                <ListChecksIcon className="text-secondary size-4 stroke-2" />
-                Conditions
-              </CardTitle>
-            </CardHeader>
-            <CardContent>
-              <ConditionsTable conditions={instance.conditions} />
-            </CardContent>
-          </Card>
+          <SectionCard title="Conditions" testId="instance-conditions">
+            <ConditionsTable conditions={instance.conditions} />
+          </SectionCard>
         </div>
-        <div className="flex min-w-0 flex-col gap-6">
+        <div className="flex min-w-0 flex-col gap-4">
           <DetailsCard
             instance={instance}
             workloadName={workloadName}
@@ -309,13 +279,14 @@ function OverviewTab({
   );
 }
 
-export default function InstanceDetail() {
+export default function InstanceDetail({ currentUser: hostCurrentUser }: HostPageProps) {
+  const currentUser = useHostCurrentUser(hostCurrentUser);
   const { projectName, workloadName, instanceName } = useParams<{
     projectName: string;
     workloadName: string;
     instanceName: string;
   }>();
-  const [tab, setTab] = useState<Tab>('Overview');
+  const [tab, setTab] = useTabParam(TABS);
   const {
     data: instances,
     isLoading,
@@ -329,27 +300,26 @@ export default function InstanceDetail() {
   const instanceNames = useMemo(() => (instance ? [instance.name] : []), [instance]);
   const locationIndex = useLocationIndex(projectName);
   const locationLabel = instance ? formatLocationName(instance.location, locationIndex) : '';
+  const subject = useMemo(
+    () => ({ type: 'instance' as const, name: instanceName ?? '' }),
+    [instanceName]
+  );
 
   return (
     <div
-      className="flex min-w-0 flex-col gap-6 p-4 sm:p-6"
+      // flex-1: a growing flex column, so the Audit Logs tab's page-fill
+      // element (a direct child) can take the rest of the page's height.
+      className="flex min-w-0 flex-1 flex-col"
       // Size from the host's column, not from content: without inline-size
       // containment a long instance name or table row widens the whole
       // host page instead of scrolling inside its own card.
       style={{ containerType: 'inline-size' }}
       data-testid="provider-plugin-instance-detail">
-      <div className="flex flex-col gap-3">
-        <Link
-          to="../.."
-          relative="path"
-          className="text-muted-foreground hover:text-foreground flex w-fit items-center gap-1.5 text-xs">
-          <ArrowLeftIcon className="size-3.5" />
-          {workloadName}
-        </Link>
-        <PageTitle
+      <div className="px-4 pt-4">
+        <PageHeader
           title={instanceName ?? 'Instance'}
-          titleClassName="break-all sm:break-normal"
-          description={
+          description={`Instance: ${instanceName ?? ''}`}
+          meta={
             instance && workloadName ? (
               <InstanceSummary
                 instance={instance}
@@ -358,54 +328,83 @@ export default function InstanceDetail() {
               />
             ) : undefined
           }
-          descriptionClassName="max-w-none"
         />
       </div>
 
-      {isLoading && <LoadingSkeleton />}
+      {isLoading && (
+        <div className="p-4">
+          <LoadingSkeleton />
+        </div>
+      )}
 
       {!isLoading && error && (
-        <ErrorOrRestrictedState
-          error={error}
-          restrictedMessage="You don't have permission to view this instance."
-          onRetry={() => void refetch()}
-        />
+        <div className="p-4">
+          <ErrorOrRestrictedState
+            error={error}
+            restrictedMessage="You don't have permission to view this instance."
+            onRetry={() => void refetch()}
+          />
+        </div>
       )}
 
-      {!isLoading && !error && !instance && (
-        <EmptyContent
-          title="instance not found"
-          subtitle={`${workloadName ?? 'This workload'} has no instance named ${instanceName ?? ''}. It may have been replaced.`}
-          size="sm"
-          variant="dashed"
-        />
-      )}
-
-      {!isLoading && !error && instance && workloadName && (
-        <Tabs value={tab} onValueChange={(v) => setTab(v as Tab)} className="gap-6">
-          <div className="border-border -mx-4 border-b px-4 sm:-mx-6 sm:px-6">
-            <TabsList variant="line">
-              {TABS.map((t) => (
-                <TabsTrigger key={t} value={t} className="text-xs md:py-2">
-                  {t}
-                </TabsTrigger>
-              ))}
-            </TabsList>
-          </div>
-          <TabsContent value="Overview">
-            <OverviewTab
-              instance={instance}
-              workloadName={workloadName}
-              projectName={projectName}
-              locationLabel={locationLabel}
-              onOpenLogs={() => setTab('Logs')}
-            />
-          </TabsContent>
-          <TabsContent value="Logs">
-            <WorkloadLogsExplorer projectName={projectName} instanceNames={instanceNames} />
-          </TabsContent>
-        </Tabs>
+      {!isLoading && !error && projectName && workloadName && instanceName && (
+        <>
+          <TabStrip tabs={TABS} value={tab} onChange={setTab} label="Instance" />
+          <Suspense
+            fallback={
+              <TabBody>
+                <LoadingSkeleton />
+              </TabBody>
+            }>
+            {tab === 'Overview' && (
+              <TabBody>
+                {instance ? (
+                  <OverviewTab
+                    instance={instance}
+                    workloadName={workloadName}
+                    projectName={projectName}
+                    locationLabel={locationLabel}
+                    onOpenLogs={() => setTab('Logs')}
+                  />
+                ) : (
+                  // A replaced or deleted instance still has its history in the other tabs.
+                  <EmptyContent
+                    title="instance not found"
+                    subtitle={`${workloadName} has no instance named ${instanceName}. It may have been replaced; its Activity and Audit Logs tabs still show its history.`}
+                    size="sm"
+                    variant="dashed"
+                  />
+                )}
+              </TabBody>
+            )}
+            {tab === 'Activity' && (
+              <ResourceActivity
+                projectName={projectName}
+                subject={subject}
+                workloadName={workloadName}
+                currentUser={currentUser}
+              />
+            )}
+            {tab === 'Audit Logs' && (
+              <ResourceAuditLogs
+                projectName={projectName}
+                subject={subject}
+                workloadName={workloadName}
+              />
+            )}
+            {tab === 'Logs' && (
+              <TabBody>
+                <WorkloadLogsExplorer projectName={projectName} instanceNames={instanceNames} />
+              </TabBody>
+            )}
+          </Suspense>
+        </>
       )}
     </div>
   );
+}
+
+/** A tab's content, inset like the header above it. */
+function TabBody({ children }: { children: ReactNode }) {
+  return <div className="px-4 pb-4">{children}</div>;
 }

@@ -72,8 +72,19 @@ export default defineConfig({
         // false — same rule as the datum-ui entries below — makes this a
         // no-op version check instead of a crash.
         'react-dom/client': { singleton: true, requiredVersion: false },
-        'react-router': { singleton: true, requiredVersion: '^7.0.0' },
+        'react-router': { singleton: true, requiredVersion: '^8.0.0' },
         '@tanstack/react-query': { singleton: true, requiredVersion: '^5.0.0' },
+        // The host's activity module, so the Activity tab is the same feed as
+        // staff-portal's own pages. Like every entry here it keeps its own copy
+        // as the fallback, so hosts that don't share it yet still render the tab.
+        '@datum-cloud/datum-ui/activity': {
+          singleton: true,
+          requiredVersion: false,
+          // Hosts advertise their datum-ui subpaths at a nominal 1.0.0, and the
+          // runtime gives a singleton to the highest version, so this copy
+          // advertises 0.0.0: the host's wins whenever it shares one.
+          version: '0.0.0',
+        },
         '@datum-cloud/datum-ui/badge': { singleton: true, requiredVersion: false },
         '@datum-cloud/datum-ui/button': { singleton: true, requiredVersion: false },
         '@datum-cloud/datum-ui/card': { singleton: true, requiredVersion: false },
