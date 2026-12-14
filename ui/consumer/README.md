@@ -21,13 +21,14 @@ mount root so URLs read `…/services/workloads/<workloadName>`, not
   table, with health, ready count, placements, activity sparkline, age.
 - **Workload detail** (`:workloadName/*`) — Overview tab: health strip, live
   metric tiles, topology (load balancer → workload → instances), live traffic,
-  instances, locations and recent logs panels. Metrics is nested at
-  `…/metrics`.
+  instances, locations, recent logs and recent activity panels. Metrics is
+  nested at `…/metrics`, Activity at `…/activity`.
 - **Instance detail** (`:workloadName/instances/:instanceName/*`) —
   Overview, Metrics, and Logs. Overview shows live CPU/memory KPIs (and ALB
   request/p99/error KPIs when the workload is published on a URL). The Logs
   tab always queries instance stdout; ALB access logs are merged in when an
-  HTTPProxy exists. Manage/Activity remain placeholders.
+  HTTPProxy exists. Activity is at `…/activity`; Manage remains a
+  placeholder.
 - **Instance shell** (`…/instances/:instanceName/shell`) — an interactive
   shell in one of the instance's containers, through an
   `InstanceConsoleSession`. The tab appears only when the plugin was built
@@ -58,10 +59,40 @@ ticked. Following the portal's RBAC conventions, the delete action is
 hidden when a `delete` SelfSubjectAccessReview on `workloads` fails, and
 extras the user can't delete are disabled with a tooltip.
 
-No deploy/edit forms. Activity stays out of scope until there is a
-real activity source. `CliBanner`/`SectionCard` (in `src/components/cli-section.tsx`)
+No deploy/edit forms. `CliBanner`/`SectionCard` (in `src/components/cli-section.tsx`)
 point users at the equivalent `datumctl` commands wherever the portal can't do
 something itself.
+
+## Activity
+
+The Activity tabs and the Overview's "What changed" panel use
+`@datum-cloud/datum-ui/activity`, composed the way cloud-portal composes it
+(`PortalActivityExplorer` for a detail page's Activity tab,
+`PortalActivityPanel` for an overview), in
+`src/components/resource-activity.tsx`. Requests go through `/api/proxy`
+with the project scope, like every other call. Keep `@datum-cloud/datum-ui`
+pinned to the version cloud-portal ships: the host compiles datum-ui's
+Tailwind classes, so another version could use classes the host never built.
+
+- A **workload's** feed is every activity that references the workload's UID
+  (`'<uid>' in spec.relatedUIDs`): its own changes, and its deployments' and
+  instances' events, which link back to it.
+- An **instance's** feed matches the Instance by name. Compute records
+  instance events with the Instance's UID in the edge cluster, which is not
+  the UID of the project's Instance the plugin reads, so a UID filter would
+  find nothing.
+
+Both show system activity by default, since most of a workload's activity is
+its instances starting, stopping and failing. Workload and Instance names in
+summaries link to the plugin's own pages (`src/lib/activity.ts`); other kinds
+stay plain text.
+
+The signed-in user's own changes read "You". cloud-portal passes every
+exposed component a `currentUser` prop (`{ uid?, email? }`, datum-ui's
+`ActivityCurrentUser`, the value its own activity UI uses); `WorkloadDetail`
+and `InstanceDetail` put it in a React context (`src/lib/current-user.tsx`)
+that both activity components read. Hosts that don't pass it yet get every
+actor by name.
 
 ## Relationship to cloud-portal PR #1315
 
@@ -207,6 +238,8 @@ The host provides `react`, `react-dom`, `react-router`, and
 subpaths (cloud-portal's `federation-host.ts`, `DATUM_UI_SHARED`); the ones
 listed in this plugin's `shared` config resolve to the host's copy, and any
 other datum-ui subpath the plugin imports is bundled into the remote.
+`@datum-cloud/datum-ui/activity` is listed but keeps its bundled copy as a
+fallback, for hosts that don't share it yet.
 
 Keep the plugin's versions of these packages at the host's resolved versions
 (cloud-portal's lockfile), not the registry's latest: the host's copy is

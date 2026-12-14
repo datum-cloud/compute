@@ -1,6 +1,6 @@
 {
   "name": "workload.compute.datumapis.com",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "sdk": {
     "name": "@datum-cloud/portal-plugin-sdk",
     "range": "^1.0.0"

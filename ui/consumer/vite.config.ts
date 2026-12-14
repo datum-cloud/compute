@@ -161,6 +161,19 @@ export default defineConfig(({ command }) => {
           // federation-host.ts DATUM_UI_SHARED). requiredVersion:false — the
           // host's copy always wins, which is what keeps styling identical to
           // built-in pages; the local install is types + standalone fallback.
+          // The host's activity module, so the Activity tab and panel are the
+          // same feed as the portal's own. Unlike the entries around it this
+          // keeps its fallback in builds (no hostShared, like
+          // react/jsx-runtime): hosts that don't share it yet use the plugin's
+          // own copy instead of failing with "must be provided by host".
+          '@datum-cloud/datum-ui/activity': {
+          singleton: true,
+          requiredVersion: false,
+          // Hosts advertise their datum-ui subpaths at a nominal 1.0.0, and the
+          // runtime gives a singleton to the highest version, so this copy
+          // advertises 0.0.0: the host's wins whenever it shares one.
+          version: '0.0.0',
+        },
           '@datum-cloud/datum-ui/badge': hostShared(false),
           '@datum-cloud/datum-ui/button': hostShared(false),
           '@datum-cloud/datum-ui/card': hostShared(false),
