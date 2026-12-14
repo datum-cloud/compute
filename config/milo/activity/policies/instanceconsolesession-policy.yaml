@@ -22,9 +22,10 @@ spec:
 
   # Sessions are created with generateName, so the generated name means
   # nothing to the reader: the container and instance identify the session.
+  # A dry run opens nothing, and system: identities are the platform's own.
   auditRules:
     - name: create
-      match: "audit.verb == 'create' && has(audit.requestObject.spec) && audit.responseStatus.code >= 200 && audit.responseStatus.code < 300"
+      match: "!audit.user.username.startsWith('system:') && audit.verb == 'create' && has(audit.requestObject.spec) && audit.responseStatus.code >= 200 && audit.responseStatus.code < 300 && !(has(audit.requestURI) && audit.requestURI.contains('dryRun='))"
       summary: "{{ actor }} opened a shell session in container {{ audit.requestObject.spec.containerName }} of instance {{ audit.requestObject.spec.instanceRef.name }}"
 
   eventRules:

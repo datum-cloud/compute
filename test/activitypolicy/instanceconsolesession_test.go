@@ -65,6 +65,22 @@ func TestRefusedSessionCreateIsNotRecorded(t *testing.T) {
 	}
 }
 
+func TestSessionCreatesThatOpenNothingAreNotRecorded(t *testing.T) {
+	p := loadPolicy(t, sessionPolicy)
+	dryRun := sessionCreate(201, nil)
+	dryRun["requestURI"] = "/apis/compute.datumapis.com/v1alpha/namespaces/default/instanceconsolesessions?dryRun=All"
+	bySystem := sessionCreate(201, nil)
+	bySystem["user"] = map[string]any{"username": "system:control@compute.datumapis.com"}
+
+	for name, audit := range map[string]map[string]any{"dry run": dryRun, "system identity": bySystem} {
+		t.Run(name, func(t *testing.T) {
+			if rule, summary := summarize(t, p, audit); rule != "" {
+				t.Fatalf("rule %s recorded %q", rule, summary)
+			}
+		})
+	}
+}
+
 func TestSessionActivityNamesVerifiedAssistantOrigin(t *testing.T) {
 	p := loadPolicy(t, sessionPolicy)
 	for _, tc := range []struct {
