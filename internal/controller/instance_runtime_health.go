@@ -172,9 +172,23 @@ func runtimeCrash(pod *corev1.Pod, now time.Time) (string, time.Duration, bool) 
 	return "", 0, false
 }
 
+// crashMessage feeds the InstanceCrashing activity entry, so it must read as
+// a sentence for any restart count. The consumer UI reads the exit code and
+// "restarted N time(s)" back out of it.
 func crashMessage(container string, terminated *corev1.ContainerStateTerminated, restarts int32) string {
 	if terminated == nil {
-		return fmt.Sprintf("Container %q keeps exiting and has restarted %d times", container, restarts)
+		return fmt.Sprintf("Container %q keeps exiting%s", container, restartedClause(restarts))
 	}
-	return fmt.Sprintf("Container %q exited with code %d and has restarted %d times", container, terminated.ExitCode, restarts)
+	return fmt.Sprintf("Container %q exited with code %d%s", container, terminated.ExitCode, restartedClause(restarts))
+}
+
+func restartedClause(restarts int32) string {
+	switch restarts {
+	case 0:
+		return ""
+	case 1:
+		return " and has restarted 1 time"
+	default:
+		return fmt.Sprintf(" and has restarted %d times", restarts)
+	}
 }

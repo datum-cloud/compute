@@ -85,7 +85,7 @@ func TestRuntimeReadyCondition(t *testing.T) {
 			}),
 			status:  metav1.ConditionFalse,
 			reason:  computev1alpha.InstanceReadyReasonInstanceCrashing,
-			message: `Container "app" exited with code 1 and has restarted 0 times`,
+			message: `Container "app" exited with code 1`,
 		},
 		{
 			name: "restarted inside the crash window",
@@ -97,7 +97,7 @@ func TestRuntimeReadyCondition(t *testing.T) {
 			}),
 			status:       metav1.ConditionFalse,
 			reason:       computev1alpha.InstanceReadyReasonInstanceCrashing,
-			message:      `Container "app" exited with code 1 and has restarted 1 times`,
+			message:      `Container "app" exited with code 1 and has restarted 1 time`,
 			recheckAfter: runtimeCrashWindow - 30*time.Second,
 		},
 		{
@@ -153,7 +153,7 @@ func TestRuntimeReadyCondition(t *testing.T) {
 			}(),
 			status:  metav1.ConditionFalse,
 			reason:  computev1alpha.InstanceReadyReasonInstanceCrashing,
-			message: `Container "app" exited with code 0 and has restarted 0 times`,
+			message: `Container "app" exited with code 0`,
 		},
 		{
 			name: "pod not ready",
