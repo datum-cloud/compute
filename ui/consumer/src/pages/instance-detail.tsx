@@ -12,6 +12,7 @@ import {
 } from '../components/skeletons';
 import { ErrorOrRestrictedState } from '../components/states';
 import { useInstance, usePublishedUrl } from '../lib/api';
+import { CurrentUserProvider, type HostPageProps } from '../lib/current-user';
 import { instancePageView } from '../lib/instance-page-view';
 import { useShellAvailable } from '../lib/use-shell-available';
 import { formatLocationName, formatLocationTooltip, useLocationIndex } from '../lib/locations';
@@ -23,7 +24,7 @@ import { lazy, Suspense } from 'react';
 import { Outlet, Route, Routes, useLocation, useParams } from 'react-router';
 
 const InstanceShellPage = lazy(() => import('./instance-shell'));
-// activity-ui is sizeable; load it only when the tab is opened.
+// The activity explorer is sizeable; load it only when the tab is opened.
 const InstanceActivity = lazy(() => import('./instance-activity'));
 
 function InstanceLayoutShell({
@@ -120,7 +121,7 @@ function InstanceLayoutShell({
   );
 }
 
-export default function InstanceDetail() {
+export default function InstanceDetail({ currentUser }: HostPageProps) {
   const { projectId, workloadName, instanceName } = useParams<{
     projectId: string;
     workloadName: string;
@@ -139,41 +140,43 @@ export default function InstanceDetail() {
   const titleName = instanceName ?? 'Instance';
 
   return (
-    <Routes>
-      <Route
-        element={
-          <InstanceLayoutShell
-            projectHref={projectHref}
-            workloadsHref={workloadsHref}
-            instancesHref={instancesHref}
-            overviewHref={overviewHref}
-            logsHref={logsHref}
-            metricsHref={metricsHref}
-            shellHref={shellHref}
-            titleName={titleName}
-            workloadName={workloadName}
+    <CurrentUserProvider currentUser={currentUser}>
+      <Routes>
+        <Route
+          element={
+            <InstanceLayoutShell
+              projectHref={projectHref}
+              workloadsHref={workloadsHref}
+              instancesHref={instancesHref}
+              overviewHref={overviewHref}
+              logsHref={logsHref}
+              metricsHref={metricsHref}
+              shellHref={shellHref}
+              titleName={titleName}
+              workloadName={workloadName}
+            />
+          }>
+          <Route index element={<InstanceOverview />} />
+          <Route path="logs" element={<InstanceLogs />} />
+          <Route path="metrics" element={<InstanceMetrics />} />
+          <Route
+            path="activity"
+            element={
+              <Suspense fallback={null}>
+                <InstanceActivity />
+              </Suspense>
+            }
           />
-        }>
-        <Route index element={<InstanceOverview />} />
-        <Route path="logs" element={<InstanceLogs />} />
-        <Route path="metrics" element={<InstanceMetrics />} />
-        <Route
-          path="activity"
-          element={
-            <Suspense fallback={null}>
-              <InstanceActivity />
-            </Suspense>
-          }
-        />
-        <Route
-          path="shell"
-          element={
-            <Suspense fallback={null}>
-              <InstanceShellPage />
-            </Suspense>
-          }
-        />
-      </Route>
-    </Routes>
+          <Route
+            path="shell"
+            element={
+              <Suspense fallback={null}>
+                <InstanceShellPage />
+              </Suspense>
+            }
+          />
+        </Route>
+      </Routes>
+    </CurrentUserProvider>
   );
 }

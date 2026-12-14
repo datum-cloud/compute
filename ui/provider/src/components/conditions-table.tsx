@@ -5,6 +5,7 @@
  * tab's per-row condition detail.
  */
 import { StatusBadge } from './detail-list';
+import { EMBEDDED_TABLE as T } from './list-table';
 import type { Condition } from '../schema';
 import {
   Table,
@@ -14,6 +15,7 @@ import {
   TableHeader,
   TableRow,
 } from '@datum-cloud/datum-ui/table';
+import { cn } from '@datum-cloud/datum-ui/utils';
 import { formatDistanceToNowStrict } from 'date-fns';
 
 function conditionBadgeType(status: Condition['status']): 'success' | 'danger' | 'muted' {
@@ -28,27 +30,29 @@ export function ConditionsTable({ conditions }: { conditions: Condition[] }) {
   }
 
   return (
-    <div className="border-border overflow-hidden rounded-lg border" data-testid="conditions-table">
+    <div className={T.frame} data-testid="conditions-table">
       <Table>
-        <TableHeader>
-          <TableRow>
-            <TableHead>Type</TableHead>
-            <TableHead>Status</TableHead>
-            <TableHead>Reason</TableHead>
-            <TableHead>Message</TableHead>
-            <TableHead>Last Transition</TableHead>
+        <TableHeader className={T.header}>
+          <TableRow className={T.headerRow}>
+            {['Type', 'Status', 'Reason', 'Message', 'Last Transition'].map((label) => (
+              <TableHead key={label} className={T.headerCell}>
+                {label}
+              </TableHead>
+            ))}
           </TableRow>
         </TableHeader>
-        <TableBody>
+        <TableBody className={T.body}>
           {conditions.map((c, index) => (
-            <TableRow key={`${c.type}-${index}`}>
-              <TableCell className="font-mono text-xs">{c.type}</TableCell>
-              <TableCell>
+            <TableRow key={`${c.type}-${index}`} className={T.row}>
+              <TableCell className={cn(T.cell, 'font-mono')}>{c.type}</TableCell>
+              <TableCell className={T.cell}>
                 <StatusBadge type={conditionBadgeType(c.status)}>{c.status}</StatusBadge>
               </TableCell>
-              <TableCell className="font-mono text-xs">{c.reason ?? '—'}</TableCell>
-              <TableCell className="max-w-md whitespace-normal">{c.message ?? '—'}</TableCell>
-              <TableCell className="text-muted-foreground">
+              <TableCell className={cn(T.cell, 'font-mono')}>{c.reason ?? '—'}</TableCell>
+              <TableCell className={cn(T.cell, 'max-w-md whitespace-normal')}>
+                {c.message ?? '—'}
+              </TableCell>
+              <TableCell className={cn(T.cell, 'text-muted-foreground')}>
                 {c.lastTransitionTime
                   ? formatDistanceToNowStrict(new Date(c.lastTransitionTime), { addSuffix: true })
                   : '—'}

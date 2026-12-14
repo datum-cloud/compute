@@ -1,63 +1,61 @@
 /**
  * Per-resource activity for workloads and instances, read from the platform
- * activity API through the portal's control-plane proxy.
+ * activity API through the portal's control-plane proxy and shown with
+ * datum-ui's Activity components, as cloud-portal's own activity pages are.
  *
- * Compute records instance events against the Instance, with only a link back
- * to its Workload, and the activity API does not let a query filter on links
- * (`spec.links`) or on where an event came from (`spec.source`). A workload's
- * feed therefore matches its own records by name and its instances' and
- * deployments' records by name prefix: compute names deployments
- * `<workload>-<placement>-<location>` and instances `<deployment>-<n>`.
- * A workload named `api` also matches `api-v2`'s instances; filtering on the
- * link back to the workload would remove that, once the API allows it
- * (milo-os/activity#261).
+ * A workload's feed is everything that references its UID
+ * (`spec.relatedUIDs`): its own records, and its deployments' and
+ * instances' events, which link back to the workload. An instance's feed
+ * matches it by name, because compute records instance events with the
+ * Instance's UID in the edge cluster, not the project's Instance UID the
+ * plugin reads.
  */
-import { getProjectScopedBase } from './api';
-import { ActivityApiClient, type ResourceLinkResolver } from '@datum-cloud/activity-ui';
+import {
+  createActivityHttpClient,
+  type ActivityLinkResolver,
+  type ActivityResourceFilter,
+  type ActivityScope,
+} from '@datum-cloud/datum-ui/activity';
 import { useMemo } from 'react';
 
 export const COMPUTE_API_GROUP = 'compute.datumapis.com';
 
-function celString(value: string): string {
-  return `'${value.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`;
+/**
+ * Created once: the scope travels with each request, so one client serves
+ * every project. `/api/proxy` adds the session's token and streams watches.
+ */
+export const activityClient = createActivityHttpClient({ baseUrl: '/api/proxy' });
+
+export function useProjectActivityScope(projectId: string | undefined): ActivityScope | undefined {
+  return useMemo(() => (projectId ? { type: 'project', projectId } : undefined), [projectId]);
 }
 
-/** The workload's own records plus those of its deployments and instances. */
-export function workloadActivityFilter(workloadName: string): string {
-  const name = celString(workloadName);
-  const prefix = celString(`${workloadName}-`);
-  return (
-    `spec.resource.apiGroup == '${COMPUTE_API_GROUP}' && (` +
-    `(spec.resource.kind == 'Workload' && spec.resource.name == ${name}) || ` +
-    `(spec.resource.kind in ['WorkloadDeployment', 'Instance'] && spec.resource.name.startsWith(${prefix})))`
-  );
+/**
+ * The workload's own records plus those of its deployments and instances.
+ * Without a UID (not expected from the API) it falls back to the names
+ * compute gives them, `<workload>-<placement>-<location>[-<n>]`, which also
+ * catches other workloads whose names start with this one's.
+ */
+export function workloadActivityResource(workload: { uid: string; name: string }): ActivityResourceFilter {
+  if (workload.uid) return { uid: workload.uid, includeRelated: true };
+  return { apiGroup: COMPUTE_API_GROUP, name: workload.name, match: 'prefix' };
 }
 
-export function instanceActivityFilter(instanceName: string): string {
-  return (
-    `spec.resource.apiGroup == '${COMPUTE_API_GROUP}' && ` +
-    `spec.resource.kind == 'Instance' && spec.resource.name == ${celString(instanceName)}`
-  );
-}
-
-export function useActivityClient(projectId: string | undefined): ActivityApiClient | undefined {
-  return useMemo(
-    () => (projectId ? new ActivityApiClient({ baseUrl: getProjectScopedBase(projectId) }) : undefined),
-    [projectId]
-  );
+export function instanceActivityResource(instanceName: string): ActivityResourceFilter {
+  return { apiGroup: COMPUTE_API_GROUP, kind: 'Instance', name: instanceName };
 }
 
 /**
  * Links compute resources in activity summaries to the plugin's own pages,
  * relative to the workload they belong to. Other kinds render as plain text.
  */
-export function computeResourceLinkResolver(workloadName: string, workloadHref: string): ResourceLinkResolver {
-  return (resource) => {
-    if (resource.apiGroup && resource.apiGroup !== COMPUTE_API_GROUP) return undefined;
-    if (resource.kind === 'Workload' && resource.name === workloadName) return workloadHref;
+export function computeActivityLinkResolver(workloadName: string, workloadHref: string): ActivityLinkResolver {
+  return ({ resource }) => {
+    if (resource.apiGroup && resource.apiGroup !== COMPUTE_API_GROUP) return null;
+    if (resource.kind === 'Workload' && resource.name === workloadName) return { href: workloadHref };
     if (resource.kind === 'Instance' && resource.name.startsWith(`${workloadName}-`)) {
-      return `${workloadHref}/instances/${encodeURIComponent(resource.name)}`;
+      return { href: `${workloadHref}/instances/${encodeURIComponent(resource.name)}` };
     }
-    return undefined;
+    return null;
   };
 }

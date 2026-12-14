@@ -9,7 +9,7 @@
  * Breadcrumbs are left to the host `ContentWrapper` — do not re-render them
  * inside the plugin (that double-stacks chrome vs native pages).
  */
-import { ResourceActivity } from "../components/resource-activity";
+import { ResourceActivityPanel } from "../components/resource-activity";
 import { WorkloadOverviewCard } from "../components/workload-overview-card";
 import { WorkloadPageChrome } from "../components/workload-page-chrome";
 import { DeleteWorkloadDialog, useDeleteWorkloadDialog } from "../components/delete-workload-dialog";
@@ -20,7 +20,7 @@ import {
   WorkloadTopologySkeleton,
 } from "../components/skeletons";
 import { ErrorOrRestrictedState } from "../components/states";
-import { SectionFrame } from "../components/surface";
+import { QuietNotice, SectionFrame } from "../components/surface";
 import { WorkloadInstances } from "../components/workload-instances";
 import { WorkloadLoadBalancers } from "../components/workload-load-balancers";
 import {
@@ -40,7 +40,8 @@ import {
 } from "../lib/workload-presenters";
 import { deployHeadline, deployState, deployTimeline } from "../lib/deploy-presenters";
 import { formatLocationName, formatLocationNames, useLocationIndex } from "../lib/locations";
-import { computeResourceLinkResolver, workloadActivityFilter } from "../lib/activity";
+import { computeActivityLinkResolver, workloadActivityResource } from "../lib/activity";
+import { CurrentUserProvider, type HostPageProps } from "../lib/current-user";
 import { workloadSettling } from "../lib/workload-settling";
 import { allocationOf, formatBytes, parseCpuCores, parseMemoryBytes } from "../lib/resource-usage";
 import { Card, CardHeader, CardTitle } from "@datum-cloud/datum-ui/card";
@@ -63,7 +64,7 @@ import {
   useParams,
 } from "react-router";
 
-// activity-ui is sizeable; load it only when the tab is opened.
+// The activity explorer is sizeable; load it only when the tab is opened.
 const WorkloadActivity = lazy(() => import("./workload-activity"));
 // The topology canvas is the plugin's largest component; load it with its tab.
 const WorkloadTopology = lazy(() => import("./workload-topology"));
@@ -382,8 +383,8 @@ export function WorkloadOverview() {
         : [];
   const crash = useMemo(() => firstCrash(instances), [instances]);
   const allocation = useMemo(() => allocationOf(instances), [instances]);
-  const resolver = useMemo(
-    () => computeResourceLinkResolver(workload.name, overviewHref),
+  const resolveLink = useMemo(
+    () => computeActivityLinkResolver(workload.name, overviewHref),
     [workload.name, overviewHref],
   );
 
@@ -454,13 +455,13 @@ export function WorkloadOverview() {
             </Link>
           }
           testId="compute-plugin-workload-recent-activity">
-          <ResourceActivity
+          <ResourceActivityPanel
             projectId={projectId}
-            filter={workloadActivityFilter(workload.name)}
-            liveNameMatch={workload.name}
-            resourceLinkResolver={resolver}
-            bare
-            pageSize={6}
+            resource={workloadActivityResource(workload)}
+            resolveLink={resolveLink}
+            activityHref={`${overviewHref}/activity`}
+            aria-label="Recent workload activity"
+            emptyState={<QuietNotice title="No activity in the last 30 days." />}
           />
         </SectionFrame>
         <WorkloadDetails
@@ -473,7 +474,7 @@ export function WorkloadOverview() {
   );
 }
 
-export default function WorkloadDetail() {
+export default function WorkloadDetail({ currentUser }: HostPageProps) {
   const { projectId, workloadName } = useParams<{
     projectId: string;
     workloadName: string;
@@ -489,39 +490,41 @@ export default function WorkloadDetail() {
   const titleName = workloadName ?? "Workload";
 
   return (
-    <Routes>
-      <Route
-        element={
-          <WorkloadLayoutShell
-            projectHref={projectHref}
-            workloadsHref={workloadsHref}
-            overviewHref={overviewHref}
-            metricsHref={metricsHref}
-            logsHref={logsHref}
-            titleName={titleName}
+    <CurrentUserProvider currentUser={currentUser}>
+      <Routes>
+        <Route
+          element={
+            <WorkloadLayoutShell
+              projectHref={projectHref}
+              workloadsHref={workloadsHref}
+              overviewHref={overviewHref}
+              metricsHref={metricsHref}
+              logsHref={logsHref}
+              titleName={titleName}
+            />
+          }
+        >
+          <Route index element={<WorkloadOverview />} />
+          <Route
+            path="topology"
+            element={
+              <Suspense fallback={<WorkloadTopologySkeleton />}>
+                <WorkloadTopology />
+              </Suspense>
+            }
           />
-        }
-      >
-        <Route index element={<WorkloadOverview />} />
-        <Route
-          path="topology"
-          element={
-            <Suspense fallback={<WorkloadTopologySkeleton />}>
-              <WorkloadTopology />
-            </Suspense>
-          }
-        />
-        <Route path="metrics" element={<WorkloadMetrics />} />
-        <Route path="logs" element={<WorkloadLogs />} />
-        <Route
-          path="activity"
-          element={
-            <Suspense fallback={null}>
-              <WorkloadActivity />
-            </Suspense>
-          }
-        />
-      </Route>
-    </Routes>
+          <Route path="metrics" element={<WorkloadMetrics />} />
+          <Route path="logs" element={<WorkloadLogs />} />
+          <Route
+            path="activity"
+            element={
+              <Suspense fallback={null}>
+                <WorkloadActivity />
+              </Suspense>
+            }
+          />
+        </Route>
+      </Routes>
+    </CurrentUserProvider>
   );
 }

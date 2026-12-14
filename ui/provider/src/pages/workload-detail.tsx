@@ -8,10 +8,14 @@
  * instances), then live metrics and instances in the main column, with the
  * static spec and endpoint in a side column. Instances is the full
  * per-instance drill-down (image pull failures, crash loops, scheduling
- * gates, quota), Logs merges ALB access logs with instance stdout, Metrics
- * charts CPU/memory/network (and ALB traffic when published), and YAML
- * gives an escape hatch to the raw resource for anything the tabs don't
- * surface.
+ * gates, quota). Activity and Audit Logs are datum-ui's explorers
+ * limited to this workload's objects (`../components/resource-history.tsx`),
+ * Logs merges ALB access logs with instance stdout, Metrics charts
+ * CPU/memory/network (and ALB traffic when published), and YAML gives an
+ * escape hatch to the raw resource for anything the tabs don't surface.
+ *
+ * Laid out like staff-portal's own resource pages: its page header, its tab
+ * strip, and its section cards and list tables.
  *
  * `projectName` comes from `useParams()` resolving the ancestor route param
  * from staff-portal's project-scoped plugin mount
@@ -23,9 +27,13 @@ import type { RawWorkload } from '../adapter';
 import { ConditionsTable } from '../components/conditions-table';
 import { CopyableMono } from '../components/copyable-mono';
 import { DetailList, StatusBadge } from '../components/detail-list';
+import { EMBEDDED_TABLE, LIST_TABLE } from '../components/list-table';
 import { CpuMemorySparks } from '../components/metric-sparkline';
+import { PageHeader } from '../components/page-header';
+import { SectionCard, TitleCount } from '../components/section-card';
 import { SparklineStatCard } from '../components/sparkline-stat-card';
 import { ErrorOrRestrictedState, LoadingSkeleton } from '../components/states';
+import { TabStrip, useTabParam } from '../components/tab-strip';
 import { WorkloadLogsExplorer } from '../components/workload-logs';
 import { WorkloadMetrics } from '../components/workload-metrics';
 import {
@@ -35,6 +43,7 @@ import {
   useWorkloadRaw,
   type PublishedUrl,
 } from '../lib/api';
+import { useHostCurrentUser, type HostPageProps } from '../lib/current-user';
 import {
   formatLocationName,
   formatLocationNames,
@@ -65,10 +74,8 @@ import {
   type WorkloadPlacement,
 } from '../schema';
 import { Button } from '@datum-cloud/datum-ui/button';
-import { Card, CardAction, CardContent, CardHeader, CardTitle } from '@datum-cloud/datum-ui/card';
 import { CodeEditor } from '@datum-cloud/datum-ui/code-editor';
 import { EmptyContent } from '@datum-cloud/datum-ui/empty-content';
-import { PageTitle } from '@datum-cloud/datum-ui/page-title';
 import {
   Table,
   TableBody,
@@ -77,21 +84,30 @@ import {
   TableHeader,
   TableRow,
 } from '@datum-cloud/datum-ui/table';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@datum-cloud/datum-ui/tabs';
+import { cn } from '@datum-cloud/datum-ui/utils';
 import { formatDistanceToNowStrict } from 'date-fns';
 import { dump } from 'js-yaml';
-import {
-  BoxIcon,
-  CheckIcon,
-  GlobeIcon,
-  ListChecksIcon,
-  ServerIcon,
-  TriangleAlertIcon,
-} from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { CheckIcon, TriangleAlertIcon } from 'lucide-react';
+import { lazy, Suspense, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router';
 
-const TABS = ['Overview', 'Instances', 'Events', 'Logs', 'Metrics', 'YAML'] as const;
+// datum-ui's Activity and Logs explorers are large; load them with their tab.
+const ResourceActivity = lazy(() =>
+  import('../components/resource-history').then((m) => ({ default: m.ResourceActivity }))
+);
+const ResourceAuditLogs = lazy(() =>
+  import('../components/resource-history').then((m) => ({ default: m.ResourceAuditLogs }))
+);
+
+const TABS = [
+  'Overview',
+  'Instances',
+  'Activity',
+  'Audit Logs',
+  'Logs',
+  'Metrics',
+  'YAML',
+] as const;
 type Tab = (typeof TABS)[number];
 
 /** Instances shown inline on Overview before deferring to the Instances tab. */
@@ -215,30 +231,29 @@ function attentionItems(
 function AttentionCard({ items }: { items: AttentionItem[] }) {
   if (items.length === 0) return null;
   return (
-    <Card size="sm" sectioned className="w-full overflow-hidden" data-testid="workload-attention">
-      <CardHeader size="sm" bordered>
-        <CardTitle className="flex items-center gap-2 text-sm">
+    <SectionCard
+      title={
+        <>
           <TriangleAlertIcon className="text-destructive size-4 stroke-2" />
-          Needs attention
-          <span className="text-muted-foreground font-normal">({items.length})</span>
-        </CardTitle>
-      </CardHeader>
-      <CardContent padding="none">
-        <ul className="divide-border divide-y">
-          {items.map((item) => (
-            <li key={item.key} className="flex flex-col gap-0.5 px-4 py-3">
-              <div className="flex flex-wrap items-baseline gap-x-2">
-                <span className="text-muted-foreground font-mono text-xs">{item.scope}</span>
-                <span className="text-sm font-medium">{item.title}</span>
-              </div>
-              {item.detail ? (
-                <p className="text-muted-foreground text-sm whitespace-normal">{item.detail}</p>
-              ) : null}
-            </li>
-          ))}
-        </ul>
-      </CardContent>
-    </Card>
+          Needs attention <TitleCount count={items.length} />
+        </>
+      }
+      contentClassName="px-0 pb-1"
+      testId="workload-attention">
+      <ul className="divide-border divide-y">
+        {items.map((item) => (
+          <li key={item.key} className="flex flex-col gap-0.5 px-4 py-3">
+            <div className="flex flex-wrap items-baseline gap-x-2">
+              <span className="text-muted-foreground font-mono text-xs">{item.scope}</span>
+              <span className="text-sm font-medium">{item.title}</span>
+            </div>
+            {item.detail ? (
+              <p className="text-muted-foreground text-sm whitespace-normal">{item.detail}</p>
+            ) : null}
+          </li>
+        ))}
+      </ul>
+    </SectionCard>
   );
 }
 
@@ -364,52 +379,46 @@ function InstancesOverviewCard({
   const shown = instances.slice(0, OVERVIEW_INSTANCE_LIMIT);
 
   return (
-    <Card
-      size="sm"
-      sectioned
-      className="w-full overflow-hidden"
-      data-testid="workload-instances-overview">
-      <CardHeader size="sm" bordered>
-        <CardTitle className="flex items-center gap-2 text-sm">
-          <ServerIcon className="text-secondary size-4 stroke-2" />
-          Instances
-          <span className="text-muted-foreground font-normal">({instances.length})</span>
-        </CardTitle>
-        {instances.length > shown.length ? (
-          <CardAction>
-            <Button type="secondary" theme="link" size="link" onClick={onViewAll}>
-              View all {instances.length}
-            </Button>
-          </CardAction>
-        ) : null}
-      </CardHeader>
-      <CardContent padding="none">
-        {instances.length === 0 ? (
-          <p className="text-muted-foreground px-4 py-3 text-sm">No instances yet.</p>
-        ) : (
+    <SectionCard
+      title={
+        <>
+          Instances <TitleCount count={instances.length} />
+        </>
+      }
+      action={
+        instances.length > shown.length ? (
+          <Button type="secondary" theme="link" size="link" onClick={onViewAll}>
+            View all {instances.length}
+          </Button>
+        ) : undefined
+      }
+      testId="workload-instances-overview">
+      {instances.length === 0 ? (
+        <p className="text-muted-foreground text-sm">No instances yet.</p>
+      ) : (
+        <div className={EMBEDDED_TABLE.frame}>
           <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Instance</TableHead>
-                <TableHead>Location</TableHead>
-                <TableHead>CPU / Memory (1h)</TableHead>
-                <TableHead>Age</TableHead>
+            <TableHeader className={EMBEDDED_TABLE.header}>
+              <TableRow className={EMBEDDED_TABLE.headerRow}>
+                {['Instance', 'Location', 'CPU / Memory (1h)', 'Age'].map((label) => (
+                  <TableHead key={label} className={EMBEDDED_TABLE.headerCell}>
+                    {label}
+                  </TableHead>
+                ))}
               </TableRow>
             </TableHeader>
-            <TableBody>
+            <TableBody className={EMBEDDED_TABLE.body}>
               {shown.map((instance) => {
                 const identity =
                   projectName && identityLabel && resourceNames.includes(instance.name)
                     ? { label: identityLabel, value: instance.name }
                     : undefined;
                 return (
-                  <TableRow key={instance.uid || instance.name}>
-                    <TableCell className="whitespace-normal">
+                  <TableRow key={instance.uid || instance.name} className={EMBEDDED_TABLE.row}>
+                    <TableCell className={cn(EMBEDDED_TABLE.cell, 'whitespace-normal')}>
                       <div className="flex min-w-0 flex-col gap-1">
                         <div className="flex min-w-0 flex-wrap items-center gap-2">
-                          <Link
-                            to={instancePath(instance.name)}
-                            className="text-primary truncate font-mono text-sm hover:underline">
+                          <Link to={instancePath(instance.name)} className="truncate">
                             {instance.name}
                           </Link>
                           <StatusBadge
@@ -426,10 +435,12 @@ function InstancesOverviewCard({
                         ) : null}
                       </div>
                     </TableCell>
-                    <TableCell className="text-muted-foreground" title={instance.location}>
+                    <TableCell
+                      className={cn(EMBEDDED_TABLE.cell, 'text-muted-foreground')}
+                      title={instance.location}>
                       {formatLocationName(instance.location, locationIndex)}
                     </TableCell>
-                    <TableCell>
+                    <TableCell className={EMBEDDED_TABLE.cell}>
                       <CpuMemorySparks
                         cpuQuery={
                           identity && projectName ? cpuUsageQuery(projectName, identity) : undefined
@@ -445,7 +456,7 @@ function InstancesOverviewCard({
                         denied={identityDenied}
                       />
                     </TableCell>
-                    <TableCell className="text-muted-foreground">
+                    <TableCell className={cn(EMBEDDED_TABLE.cell, 'text-muted-foreground')}>
                       {formatDistanceToNowStrict(instance.createdAt)}
                     </TableCell>
                   </TableRow>
@@ -453,9 +464,9 @@ function InstancesOverviewCard({
               })}
             </TableBody>
           </Table>
-        )}
-      </CardContent>
-    </Card>
+        </div>
+      )}
+    </SectionCard>
   );
 }
 
@@ -509,47 +520,38 @@ function ConditionsCard({
   const [showHealthy, setShowHealthy] = useState(false);
 
   return (
-    <Card size="sm" sectioned className="w-full overflow-hidden" data-testid="workload-conditions">
-      <CardHeader size="sm" bordered>
-        <CardTitle className="flex items-center gap-2 text-sm">
-          <ListChecksIcon className="text-secondary size-4 stroke-2" />
-          Conditions
-        </CardTitle>
-        <CardAction>
-          <Button
-            type="secondary"
-            theme="link"
-            size="link"
-            onClick={() => setShowHealthy((v) => !v)}>
-            {showHealthy ? 'Hide healthy' : 'Show all'}
-          </Button>
-        </CardAction>
-      </CardHeader>
-      <CardContent className="flex flex-col gap-5">
+    <SectionCard
+      title="Conditions"
+      action={
+        <Button type="secondary" theme="link" size="link" onClick={() => setShowHealthy((v) => !v)}>
+          {showHealthy ? 'Hide healthy' : 'Show all'}
+        </Button>
+      }
+      contentClassName="flex flex-col gap-5"
+      testId="workload-conditions">
+      <ConditionsSection
+        title="Workload"
+        conditions={workload.conditions}
+        showHealthy={showHealthy}
+      />
+      {workload.placements.map((p) => (
         <ConditionsSection
-          title="Workload"
-          conditions={workload.conditions}
+          key={p.name}
+          title={`Placement ${p.name}`}
+          subtitle={placementLocationLabel(p, locationIndex)}
+          badge={
+            <div className="flex items-center gap-3">
+              <span className="text-muted-foreground text-xs">
+                {p.readyReplicas}/{p.desiredReplicas} ready
+              </span>
+              <StatusBadge type={healthToBadgeType(p.health)}>{p.health}</StatusBadge>
+            </div>
+          }
+          conditions={p.conditions}
           showHealthy={showHealthy}
         />
-        {workload.placements.map((p) => (
-          <ConditionsSection
-            key={p.name}
-            title={`Placement ${p.name}`}
-            subtitle={placementLocationLabel(p, locationIndex)}
-            badge={
-              <div className="flex items-center gap-3">
-                <span className="text-muted-foreground text-xs">
-                  {p.readyReplicas}/{p.desiredReplicas} ready
-                </span>
-                <StatusBadge type={healthToBadgeType(p.health)}>{p.health}</StatusBadge>
-              </div>
-            }
-            conditions={p.conditions}
-            showHealthy={showHealthy}
-          />
-        ))}
-      </CardContent>
-    </Card>
+      ))}
+    </SectionCard>
   );
 }
 
@@ -562,49 +564,41 @@ function DetailsCard({ workload, locationLabel }: { workload: Workload; location
       : `${workload.desiredReplicas} total`;
 
   return (
-    <Card size="sm" sectioned className="w-full overflow-hidden" data-testid="workload-details">
-      <CardHeader size="sm" bordered>
-        <CardTitle className="flex items-center gap-2 text-sm">
-          <BoxIcon className="text-secondary size-4 stroke-2" />
-          Details
-        </CardTitle>
-      </CardHeader>
-      <CardContent padding="none">
-        <DetailList
-          labelWidth="7rem"
-          items={[
-            { label: 'Name', content: <CopyableMono value={workload.name} /> },
-            { label: 'Runtime', content: workload.runtimeType ?? '—' },
-            {
-              label: 'Image',
-              content: workload.image ? <CopyableMono value={workload.image} /> : '—',
-            },
-            { label: 'Resources', content: workload.resources ?? '—' },
-            { label: 'Replicas', content: replicas },
-            {
-              label: 'Rollout',
-              content: `${workload.readyReplicas} ready · ${workload.currentReplicas} current · ${workload.updatedReplicas} updated`,
-            },
-            {
-              label: 'Locations',
-              content: (
-                <span title={workload.locations.join(', ') || undefined}>{locationLabel}</span>
-              ),
-            },
-            {
-              label: 'Created',
-              content: (
-                <span title={workload.createdAt.toISOString()}>
-                  {formatDistanceToNowStrict(workload.createdAt, {
-                    addSuffix: true,
-                  })}
-                </span>
-              ),
-            },
-          ]}
-        />
-      </CardContent>
-    </Card>
+    <SectionCard title="Details" testId="workload-details">
+      <DetailList
+        labelWidth="7rem"
+        items={[
+          { label: 'Name', content: <CopyableMono value={workload.name} /> },
+          { label: 'Runtime', content: workload.runtimeType ?? '—' },
+          {
+            label: 'Image',
+            content: workload.image ? <CopyableMono value={workload.image} /> : '—',
+          },
+          { label: 'Resources', content: workload.resources ?? '—' },
+          { label: 'Replicas', content: replicas },
+          {
+            label: 'Rollout',
+            content: `${workload.readyReplicas} ready · ${workload.currentReplicas} current · ${workload.updatedReplicas} updated`,
+          },
+          {
+            label: 'Locations',
+            content: (
+              <span title={workload.locations.join(', ') || undefined}>{locationLabel}</span>
+            ),
+          },
+          {
+            label: 'Created',
+            content: (
+              <span title={workload.createdAt.toISOString()}>
+                {formatDistanceToNowStrict(workload.createdAt, {
+                  addSuffix: true,
+                })}
+              </span>
+            ),
+          },
+        ]}
+      />
+    </SectionCard>
   );
 }
 
@@ -616,52 +610,40 @@ function EndpointCard({
   isLoading: boolean;
 }) {
   return (
-    <Card size="sm" sectioned className="w-full overflow-hidden" data-testid="workload-endpoint">
-      <CardHeader size="sm" bordered>
-        <CardTitle className="flex items-center gap-2 text-sm">
-          <GlobeIcon className="text-secondary size-4 stroke-2" />
-          Endpoint
-        </CardTitle>
-      </CardHeader>
-      <CardContent padding="none">
-        {isLoading ? (
-          <p className="text-muted-foreground px-4 py-3 text-sm">Loading…</p>
-        ) : published === undefined ? (
-          <p className="text-muted-foreground px-4 py-3 text-sm">
-            Couldn't load the published endpoint.
-          </p>
-        ) : published === null ? (
-          <p className="text-muted-foreground px-4 py-3 text-sm">
-            Not published through a load balancer.
-          </p>
-        ) : (
-          <DetailList
-            labelWidth="7rem"
-            items={[
-              {
-                label: 'URL',
-                content: published.hostname ? (
-                  <a
-                    href={`https://${published.hostname}`}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="text-primary block truncate text-sm hover:underline"
-                    title={published.hostname}>
-                    {published.hostname}
-                  </a>
-                ) : (
-                  '—'
-                ),
-              },
-              {
-                label: 'Proxy',
-                content: <CopyableMono value={published.proxyName} />,
-              },
-            ]}
-          />
-        )}
-      </CardContent>
-    </Card>
+    <SectionCard title="Endpoint" testId="workload-endpoint">
+      {isLoading ? (
+        <p className="text-muted-foreground text-sm">Loading…</p>
+      ) : published === undefined ? (
+        <p className="text-muted-foreground text-sm">Couldn't load the published endpoint.</p>
+      ) : published === null ? (
+        <p className="text-muted-foreground text-sm">Not published through a load balancer.</p>
+      ) : (
+        <DetailList
+          labelWidth="7rem"
+          items={[
+            {
+              label: 'URL',
+              content: published.hostname ? (
+                <a
+                  href={`https://${published.hostname}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="block truncate"
+                  title={published.hostname}>
+                  {published.hostname}
+                </a>
+              ) : (
+                '—'
+              ),
+            },
+            {
+              label: 'Proxy',
+              content: <CopyableMono value={published.proxyName} />,
+            },
+          ]}
+        />
+      )}
+    </SectionCard>
   );
 }
 
@@ -699,10 +681,10 @@ function OverviewTab({
   const attention = useMemo(() => attentionItems(workload, instances), [workload, instances]);
 
   return (
-    <div className="flex flex-col gap-6">
+    <div className="flex flex-col gap-4">
       <AttentionCard items={attention} />
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-        <div className="flex min-w-0 flex-col gap-6 lg:col-span-2">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+        <div className="flex min-w-0 flex-col gap-4 lg:col-span-2">
           <MetricCards
             projectName={projectName}
             instanceKeys={instanceKeys}
@@ -728,7 +710,7 @@ function OverviewTab({
           />
           <ConditionsCard workload={workload} locationIndex={locationIndex} />
         </div>
-        <div className="flex min-w-0 flex-col gap-6">
+        <div className="flex min-w-0 flex-col gap-4">
           <DetailsCard workload={workload} locationLabel={locationLabel} />
           <EndpointCard published={published} isLoading={publishedLoading} />
         </div>
@@ -744,13 +726,16 @@ function InstanceRow({ instance, locationLabel }: { instance: Instance; location
 
   return (
     <>
-      <TableRow className="cursor-pointer" onClick={() => setExpanded((v) => !v)}>
-        <TableCell>
+      <TableRow
+        className={cn(LIST_TABLE.row, 'cursor-pointer')}
+        aria-expanded={expanded}
+        onClick={() => setExpanded((v) => !v)}>
+        <TableCell className={LIST_TABLE.cell}>
           <div className="flex min-w-0 flex-wrap items-center gap-2">
             <Link
               to={instancePath(instance.name)}
               onClick={(e) => e.stopPropagation()}
-              className="text-primary truncate font-mono text-sm hover:underline">
+              className="truncate">
               {instance.name}
             </Link>
             {instance.suspended && <StatusBadge type="muted">Suspended</StatusBadge>}
@@ -759,29 +744,31 @@ function InstanceRow({ instance, locationLabel }: { instance: Instance; location
             )}
           </div>
         </TableCell>
-        <TableCell className="text-muted-foreground" title={instance.location}>
+        <TableCell
+          className={cn(LIST_TABLE.cell, 'text-muted-foreground')}
+          title={instance.location}>
           {locationLabel}
         </TableCell>
-        <TableCell className="text-muted-foreground font-mono">
+        <TableCell className={cn(LIST_TABLE.cell, 'text-muted-foreground font-mono')}>
           {instance.internalIP ?? '—'}
         </TableCell>
         <TableCell
-          className="text-muted-foreground max-w-40 truncate font-mono"
+          className={cn(LIST_TABLE.cell, 'text-muted-foreground max-w-40 truncate font-mono')}
           title={instance.externalIP}>
           {instance.externalIP ?? '—'}
         </TableCell>
         <TableCell
-          className="text-muted-foreground max-w-64 truncate"
+          className={cn(LIST_TABLE.cell, 'text-muted-foreground max-w-64 truncate')}
           title={instance.statusMessage ? (instance.statusReason ?? instance.status) : undefined}>
           {instance.statusMessage ?? '—'}
         </TableCell>
-        <TableCell className="text-muted-foreground">
+        <TableCell className={cn(LIST_TABLE.cell, 'text-muted-foreground')}>
           {formatDistanceToNowStrict(instance.createdAt, { addSuffix: true })}
         </TableCell>
       </TableRow>
       {expanded && (
-        <TableRow>
-          <TableCell colSpan={6} className="bg-muted/20 whitespace-normal">
+        <TableRow className={LIST_TABLE.row}>
+          <TableCell colSpan={6} className={cn(LIST_TABLE.cell, 'bg-muted/20 whitespace-normal')}>
             <ConditionsTable conditions={instance.conditions} />
           </TableCell>
         </TableRow>
@@ -804,28 +791,31 @@ function InstancesTab({
   }
 
   return (
-    <div className="border-border overflow-hidden rounded-lg border">
-      <Table>
-        <TableHeader>
-          <TableRow>
-            <TableHead>Instance</TableHead>
-            <TableHead>Location</TableHead>
-            <TableHead>Internal IP</TableHead>
-            <TableHead>External IP</TableHead>
-            <TableHead>Message</TableHead>
-            <TableHead>Created</TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {instances.map((instance) => (
-            <InstanceRow
-              key={instance.uid || instance.name}
-              instance={instance}
-              locationLabel={formatLocationName(instance.location, locationIndex)}
-            />
-          ))}
-        </TableBody>
-      </Table>
+    <div className={LIST_TABLE.frame}>
+      <div className={LIST_TABLE.content}>
+        <Table>
+          <TableHeader className={LIST_TABLE.header}>
+            <TableRow className={LIST_TABLE.headerRow}>
+              {['Instance', 'Location', 'Internal IP', 'External IP', 'Message', 'Created'].map(
+                (label) => (
+                  <TableHead key={label} className={LIST_TABLE.headerCell}>
+                    {label}
+                  </TableHead>
+                )
+              )}
+            </TableRow>
+          </TableHeader>
+          <TableBody className={LIST_TABLE.body}>
+            {instances.map((instance) => (
+              <InstanceRow
+                key={instance.uid || instance.name}
+                instance={instance}
+                locationLabel={formatLocationName(instance.location, locationIndex)}
+              />
+            ))}
+          </TableBody>
+        </Table>
+      </div>
     </div>
   );
 }
@@ -857,12 +847,12 @@ function YamlTab({ raw }: { raw: RawWorkload | undefined }) {
   return <CodeEditor value={yaml} language="yaml" readOnly minHeight="500px" />;
 }
 
-export default function WorkloadDetail() {
+export default function WorkloadDetail({ currentUser: hostCurrentUser }: HostPageProps) {
+  const currentUser = useHostCurrentUser(hostCurrentUser);
   const { projectName, workloadName } = useParams<{
     projectName: string;
     workloadName: string;
   }>();
-  const [tab, setTab] = useState<Tab>('Overview');
 
   const { data: workload, isLoading, error, refetch } = useWorkload(projectName, workloadName);
   const { data: instances = [] } = useWorkloadInstances(projectName, workloadName);
@@ -881,97 +871,135 @@ export default function WorkloadDetail() {
   const titleName = workload?.name ?? workloadName ?? 'Workload';
   const locationIndex = useLocationIndex(projectName);
   const locationLabel = workload ? formatLocationNames(workload.locations, locationIndex) : '';
+  const [tab, setTab] = useTabParam(TABS);
+  const workloadUid = workload?.uid;
+  const subject = useMemo(
+    () => ({ type: 'workload' as const, name: workloadName ?? '', uid: workloadUid || undefined }),
+    [workloadName, workloadUid]
+  );
 
   return (
     <div
-      className="flex min-w-0 flex-col gap-6 p-4 sm:p-6"
+      // flex-1: a growing flex column, so the Audit Logs tab's page-fill
+      // element (a direct child) can take the rest of the page's height.
+      className="flex min-w-0 flex-1 flex-col"
       // Size from the host's column, not from content: without inline-size
       // containment a long instance name or table row widens the whole
       // host page instead of scrolling inside its own card.
       style={{ containerType: 'inline-size' }}
       data-testid="provider-plugin-workload-detail">
-      <PageTitle
-        title={titleName}
-        titleClassName="break-all sm:break-normal"
-        description={
-          workload ? (
-            <WorkloadSummary workload={workload} locationLabel={locationLabel} />
-          ) : undefined
-        }
-        descriptionClassName="max-w-none"
-      />
+      <div className="px-4 pt-4">
+        <PageHeader
+          title={titleName}
+          description={`Workload: ${titleName}`}
+          meta={
+            workload ? (
+              <WorkloadSummary workload={workload} locationLabel={locationLabel} />
+            ) : undefined
+          }
+        />
+      </div>
 
-      {isLoading && <LoadingSkeleton />}
+      {isLoading && (
+        <div className="p-4">
+          <LoadingSkeleton />
+        </div>
+      )}
 
       {!isLoading && (error || !workload) && (
-        <ErrorOrRestrictedState
-          error={error}
-          restrictedMessage="You don't have permission to view this workload."
-          onRetry={() => void refetch()}
-        />
+        <div className="p-4">
+          <ErrorOrRestrictedState
+            error={error}
+            restrictedMessage="You don't have permission to view this workload."
+            onRetry={() => void refetch()}
+          />
+        </div>
       )}
 
-      {!isLoading && !error && workload && (
-        <Tabs value={tab} onValueChange={(v) => setTab(v as Tab)} className="gap-6">
-          <div className="border-border -mx-4 border-b px-4 sm:-mx-6 sm:px-6">
-            <TabsList variant="line">
-              {TABS.map((t) => (
-                <TabsTrigger key={t} value={t} className="text-xs md:py-2">
-                  {t}
-                </TabsTrigger>
-              ))}
-            </TabsList>
-          </div>
-
-          <TabsContent value="Overview">
-            <OverviewTab
-              workload={workload}
-              instances={instances}
-              projectName={projectName}
-              identityLabel={identityLabel}
-              resourceNames={resourceNames}
-              identityLoading={identityLoading}
-              identityDenied={identityDenied}
-              published={published.data}
-              publishedLoading={published.isLoading}
-              locationIndex={locationIndex}
-              locationLabel={locationLabel}
-              onSelectTab={setTab}
-            />
-          </TabsContent>
-          <TabsContent value="Instances">
-            <InstancesTab instances={instances} locationIndex={locationIndex} />
-          </TabsContent>
-          <TabsContent value="Events">
-            <EmptyContent
-              title="event history isn't available yet"
-              subtitle="Workload and instance Kubernetes events aren't wired up in this view yet."
-              size="sm"
-              variant="dashed"
-            />
-          </TabsContent>
-          <TabsContent value="Logs">
-            <WorkloadLogsExplorer
-              projectName={projectName}
-              proxyId={proxyId}
-              instanceNames={instanceNames}
-            />
-          </TabsContent>
-          <TabsContent value="Metrics">
-            <WorkloadMetrics
-              projectName={projectName}
-              instanceKeys={metricKeys}
-              identityLabel={identityLabel}
-              identityLoading={identityLoading}
-              identityDenied={identityDenied}
-              proxyId={proxyId}
-            />
-          </TabsContent>
-          <TabsContent value="YAML">
-            <YamlTab raw={raw} />
-          </TabsContent>
-        </Tabs>
+      {!isLoading && !error && workload && projectName && workloadName && (
+        <>
+          <TabStrip tabs={TABS} value={tab} onChange={setTab} label="Workload" />
+          <Suspense fallback={<TabFallback />}>
+            {tab === 'Overview' && (
+              <TabBody>
+                <OverviewTab
+                  workload={workload}
+                  instances={instances}
+                  projectName={projectName}
+                  identityLabel={identityLabel}
+                  resourceNames={resourceNames}
+                  identityLoading={identityLoading}
+                  identityDenied={identityDenied}
+                  published={published.data}
+                  publishedLoading={published.isLoading}
+                  locationIndex={locationIndex}
+                  locationLabel={locationLabel}
+                  onSelectTab={setTab}
+                />
+              </TabBody>
+            )}
+            {tab === 'Instances' && (
+              <TabBody>
+                <InstancesTab instances={instances} locationIndex={locationIndex} />
+              </TabBody>
+            )}
+            {tab === 'Activity' && (
+              <ResourceActivity
+                projectName={projectName}
+                subject={subject}
+                workloadName={workloadName}
+                currentUser={currentUser}
+              />
+            )}
+            {tab === 'Audit Logs' && (
+              <ResourceAuditLogs
+                projectName={projectName}
+                subject={subject}
+                workloadName={workloadName}
+              />
+            )}
+            {tab === 'Logs' && (
+              <TabBody>
+                <WorkloadLogsExplorer
+                  projectName={projectName}
+                  proxyId={proxyId}
+                  instanceNames={instanceNames}
+                />
+              </TabBody>
+            )}
+            {tab === 'Metrics' && (
+              <TabBody>
+                <WorkloadMetrics
+                  projectName={projectName}
+                  instanceKeys={metricKeys}
+                  identityLabel={identityLabel}
+                  identityLoading={identityLoading}
+                  identityDenied={identityDenied}
+                  proxyId={proxyId}
+                />
+              </TabBody>
+            )}
+            {tab === 'YAML' && (
+              <TabBody>
+                <YamlTab raw={raw} />
+              </TabBody>
+            )}
+          </Suspense>
+        </>
       )}
     </div>
+  );
+}
+
+/** A tab's content, inset like the header above it. */
+function TabBody({ children }: { children: React.ReactNode }) {
+  return <div className="px-4 pb-4">{children}</div>;
+}
+
+function TabFallback() {
+  return (
+    <TabBody>
+      <LoadingSkeleton />
+    </TabBody>
   );
 }
