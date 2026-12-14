@@ -29,6 +29,10 @@ var (
 		reason: computev1alpha.InstanceQuotaGrantedReasonBackendUnavailable,
 		metric: quotametrics.ReasonBackendUnavailable,
 	}
+	quotaBackendUnauthorized = quotaFailureKind{
+		reason: computev1alpha.InstanceQuotaGrantedReasonBackendUnauthorized,
+		metric: quotametrics.ReasonBackendUnauthorized,
+	}
 	quotaBackendMisconfigured = quotaFailureKind{
 		reason: computev1alpha.InstanceQuotaGrantedReasonMisconfigured,
 		metric: quotametrics.ReasonMisconfigured,
@@ -71,12 +75,27 @@ func quotaBackendUnreachable(err error) bool {
 		utilnet.IsConnectionReset(err)
 }
 
+// quotaCredentialRefused reports whether err is a 401 or 403: the backend
+// answered, but refused compute's own credential. quotaBackendUnreachable
+// counts these as no answer too; this tells them apart from an outage, because
+// a broken or revoked credential does not recover by itself.
+func quotaCredentialRefused(err error) bool {
+	var status apierrors.APIStatus
+	if !errors.As(err, &status) {
+		return false
+	}
+	code := status.Status().Code
+	return code == http.StatusUnauthorized || code == http.StatusForbidden
+}
+
 // failQuotaCheck records a failed quota check as a Warning event and a failure
 // metric, and returns the QuotaGranted condition to write. When the backend
 // gave no answer the condition is Unknown with the unreachable reason, and
-// reconcileQuotaCondition keeps any decision already made over it. Otherwise
-// the failure is itself an answer: the condition is False with the answered
-// reason, and the instance is held.
+// reconcileQuotaCondition keeps any decision already made over it. When the
+// quota backend refused compute's credential, the reason is
+// QuotaBackendUnauthorized instead of QuotaBackendUnavailable, still Unknown.
+// Otherwise the failure is itself an answer: the condition is False with the
+// answered reason, and the instance is held.
 func (r *InstanceReconciler) failQuotaCheck(
 	instance *computev1alpha.Instance,
 	err error,
@@ -86,6 +105,9 @@ func (r *InstanceReconciler) failQuotaCheck(
 	kind, status := answered, metav1.ConditionFalse
 	if quotaBackendUnreachable(err) {
 		kind, status = unreachable, metav1.ConditionUnknown
+		if kind == quotaBackendUnavailable && quotaCredentialRefused(err) {
+			kind = quotaBackendUnauthorized
+		}
 	}
 
 	r.emitEvent(instance, corev1.EventTypeWarning, kind.reason, eventActionClaimingQuota, message)

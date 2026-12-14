@@ -1251,6 +1251,7 @@ func quotaGrantedAtGeneration(instance *computev1alpha.Instance) bool {
 func quotaUnchecked(cond *metav1.Condition) bool {
 	return cond != nil && cond.Status == metav1.ConditionUnknown &&
 		(cond.Reason == computev1alpha.InstanceQuotaGrantedReasonBackendUnavailable ||
+			cond.Reason == computev1alpha.InstanceQuotaGrantedReasonBackendUnauthorized ||
 			cond.Reason == computev1alpha.InstanceQuotaGrantedReasonProjectIDUnresolvable)
 }
 
@@ -1622,6 +1623,13 @@ func (r *InstanceReconciler) classifyCreateError(
 		reason = computev1alpha.InstanceQuotaGrantedReasonMisconfigured
 		metricLabel = quotametrics.ReasonMisconfigured
 		msg = fmt.Sprintf("Quota admission rejected ResourceClaim for project %q: %v", projectID, err)
+	case apierrors.IsUnauthorized(err):
+		// The backend refused compute's credential, which says nothing about
+		// the project's quota: Unknown, so an earlier decision stands.
+		status = metav1.ConditionUnknown
+		reason = computev1alpha.InstanceQuotaGrantedReasonBackendUnauthorized
+		metricLabel = quotametrics.ReasonBackendUnauthorized
+		msg = fmt.Sprintf("Quota backend refused compute's credential creating ResourceClaim: %v", err)
 	case quotaBackendUnreachable(err):
 		// No answer from the backend: Unknown, so an earlier decision stands.
 		status = metav1.ConditionUnknown

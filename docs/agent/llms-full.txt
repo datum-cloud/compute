@@ -95,8 +95,9 @@ user-actionable
 platform fault
   Datum's to fix. No change to the workload will help, and suggesting one wastes
   the customer's time. Examples: NoMatchingLocation, AmbiguousServingLocation,
-  LocationMismatch, QuotaNoBudget, QuotaBackendUnavailable, QuotaMisconfigured,
-  QuotaProjectNotFound, SourceUnauthorized, Suspended.
+  LocationMismatch, QuotaNoBudget, QuotaBackendUnavailable,
+  QuotaBackendUnauthorized, QuotaMisconfigured, QuotaProjectNotFound,
+  SourceUnauthorized, Suspended.
 
 transient
   A normal step along the way; the right advice is to wait. Examples:

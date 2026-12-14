@@ -208,6 +208,15 @@ var catalog = []ReasonInfo{
 		Skill:       SkillQuotaTriage,
 	},
 	{
+		Reason:         computev1alpha.InstanceQuotaGrantedReasonBackendUnauthorized,
+		ConditionTypes: []string{computev1alpha.InstanceQuotaGranted},
+		Actionability:  ActionabilityPlatform,
+		Explanation: "The service that checks your project's compute quota refused Datum's own access, " +
+			"so no new instance can be cleared to run until Datum fixes it. Instances already running keep running.",
+		Remediation: "Raise this with Datum. Nothing in your workload affects it.",
+		Skill:       SkillQuotaTriage,
+	},
+	{
 		Reason:         computev1alpha.InstanceQuotaGrantedReasonProjectNotFound,
 		ConditionTypes: []string{computev1alpha.InstanceQuotaGranted},
 		Actionability:  ActionabilityPlatform,
