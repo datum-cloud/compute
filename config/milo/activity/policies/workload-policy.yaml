@@ -3,7 +3,17 @@
 #
 # Compute's identities on project control planes are system:-prefixed, so
 # excluding them keeps its finalizer writes out of the timeline. Dry runs are
-# silent, and so are updates that leave the spec alone, such as label edits.
+# silent, and so are updates that leave the spec alone, such as label edits,
+# except a restart of one location.
+#
+# Updates name the kind of change when the request shows it: a JSON Patch
+# whose spec operations are all of one kind, or a merge patch carrying only
+# that field. Mixed changes and whole-object updates fall back to "updated";
+# Activity records the field-level changes either way. Resulting values, such
+# as replica counts and images, are read from the stored workload rather than
+# the request. CEL here has no string functions beyond the standard ones, so
+# placements and containers are found by index from a fixed list of the first
+# ten.
 apiVersion: activity.miloapis.com/v1alpha1
 kind: ActivityPolicy
 metadata:
@@ -23,6 +33,153 @@ spec:
       match: "!audit.user.username.startsWith('system:') && audit.verb == 'create' && has(audit.responseObject.metadata) && has(audit.responseObject.metadata.name) && audit.responseStatus.code >= 200 && audit.responseStatus.code < 300 && !(has(audit.requestURI) && audit.requestURI.contains('dryRun='))"
       summary: "{{ actor }} created workload {{ link(audit.responseObject.metadata.name, audit.responseObject) }}"
 
+    # A rolling restart sets the template's restartedAt annotation. A JSON or
+    # merge patch shows it was the only template change. datumctl compute
+    # restart sends the whole workload, so an update counts as a restart when
+    # the annotation is within a minute of the request: an older value is one
+    # the workload already had.
+    - name: restart
+      match: >-
+        !audit.user.username.startsWith('system:') && audit.verb in ['update', 'patch'] && !has(audit.objectRef.subresource) && audit.responseStatus.code >= 200 && audit.responseStatus.code < 300 && !(has(audit.requestURI) && audit.requestURI.contains('dryRun='))
+        && (
+          (type(audit.requestObject) == list && audit.requestObject.exists(p, p.op != 'test' && (p.path == '/spec/template/metadata/annotations/compute.datumapis.com~1restartedAt' || (p.op in ['add', 'replace'] && p.path == '/spec/template/metadata/annotations' && type(p.value) == map && 'compute.datumapis.com/restartedAt' in p.value))) &&
+          audit.requestObject.all(p, p.op == 'test' || (p.path == '/spec/template/metadata/annotations/compute.datumapis.com~1restartedAt' || (p.op in ['add', 'replace'] && p.path == '/spec/template/metadata/annotations' && type(p.value) == map && 'compute.datumapis.com/restartedAt' in p.value)) || !(p.path == '' || p.path == '/spec' || p.path.startsWith('/spec/') || (p.op == 'move' && p.from.startsWith('/spec'))))) ||
+          (type(audit.requestObject) == map && audit.verb == 'patch' && has(audit.requestObject.spec) && audit.requestObject.spec.all(k, k == 'template') &&
+          has(audit.requestObject.spec.template) && audit.requestObject.spec.template.all(k, k == 'metadata') &&
+          has(audit.requestObject.spec.template.metadata) && has(audit.requestObject.spec.template.metadata.annotations) && type(audit.requestObject.spec.template.metadata.annotations) == map && 'compute.datumapis.com/restartedAt' in audit.requestObject.spec.template.metadata.annotations) ||
+          (type(audit.requestObject) == map && audit.verb == 'update' && has(audit.requestObject.spec) && has(audit.requestObject.spec.template) &&
+          has(audit.requestObject.spec.template.metadata) && has(audit.requestObject.spec.template.metadata.annotations) && type(audit.requestObject.spec.template.metadata.annotations) == map && 'compute.datumapis.com/restartedAt' in audit.requestObject.spec.template.metadata.annotations &&
+          type(audit.requestObject.spec.template.metadata.annotations['compute.datumapis.com/restartedAt']) == string && audit.requestObject.spec.template.metadata.annotations['compute.datumapis.com/restartedAt'].matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})$') && has(audit.requestReceivedTimestamp) &&
+          timestamp(audit.requestReceivedTimestamp) - timestamp(string(audit.requestObject.spec.template.metadata.annotations['compute.datumapis.com/restartedAt'])) < duration('60s') &&
+          timestamp(string(audit.requestObject.spec.template.metadata.annotations['compute.datumapis.com/restartedAt'])) - timestamp(audit.requestReceivedTimestamp) < duration('60s')))
+      summary: "{{ actor }} restarted workload {{ link(audit.objectRef.name, audit.objectRef) }}"
+
+    # datumctl compute restart --location sets a location-restart annotation on
+    # the workload itself. The location is named after the annotation's prefix,
+    # which CEL cannot cut, so it is found among the locations the workload
+    # reports it runs in.
+    - name: restart-location
+      match: >-
+        !audit.user.username.startsWith('system:') && audit.verb in ['update', 'patch'] && !has(audit.objectRef.subresource) && audit.responseStatus.code >= 200 && audit.responseStatus.code < 300 && !(has(audit.requestURI) && audit.requestURI.contains('dryRun='))
+        && (
+          (type(audit.requestObject) == map && audit.verb == 'patch' && !has(audit.requestObject.spec) && has(audit.requestObject.metadata) &&
+          has(audit.requestObject.metadata.annotations) && type(audit.requestObject.metadata.annotations) == map &&
+          audit.requestObject.metadata.annotations.exists(k, k.startsWith('location-restart.compute.datumapis.com/'))) ||
+          (type(audit.requestObject) == list && !audit.requestObject.exists(p, p.op != 'test' && (p.path == '' || p.path == '/spec' || p.path.startsWith('/spec/') || (p.op == 'move' && p.from.startsWith('/spec')))) &&
+          audit.requestObject.exists(p, p.op in ['add', 'replace', 'remove'] && p.path.startsWith('/metadata/annotations/location-restart.compute.datumapis.com~1'))))
+        &&
+        has(audit.responseObject.status) && has(audit.responseObject.status.placements) && audit.responseObject.status.placements.exists(pl, has(pl.locations) && pl.locations.exists(l, (type(audit.requestObject) == map ? ('location-restart.compute.datumapis.com/' + l.name) in audit.requestObject.metadata.annotations : audit.requestObject.exists(p, p.path == '/metadata/annotations/location-restart.compute.datumapis.com~1' + l.name))))
+      summary: "{{ actor }} restarted workload {{ link(audit.objectRef.name, audit.objectRef) }} in {{ audit.responseObject.status.placements.filter(pl, has(pl.locations) && pl.locations.exists(l, (type(audit.requestObject) == map ? ('location-restart.compute.datumapis.com/' + l.name) in audit.requestObject.metadata.annotations : audit.requestObject.exists(p, p.path == '/metadata/annotations/location-restart.compute.datumapis.com~1' + l.name))))[0].locations.filter(l, (type(audit.requestObject) == map ? ('location-restart.compute.datumapis.com/' + l.name) in audit.requestObject.metadata.annotations : audit.requestObject.exists(p, p.path == '/metadata/annotations/location-restart.compute.datumapis.com~1' + l.name)))[0].name }}"
+
+    - name: restart-location-unnamed
+      match: >-
+        !audit.user.username.startsWith('system:') && audit.verb in ['update', 'patch'] && !has(audit.objectRef.subresource) && audit.responseStatus.code >= 200 && audit.responseStatus.code < 300 && !(has(audit.requestURI) && audit.requestURI.contains('dryRun='))
+        && (
+          (type(audit.requestObject) == map && audit.verb == 'patch' && !has(audit.requestObject.spec) && has(audit.requestObject.metadata) &&
+          has(audit.requestObject.metadata.annotations) && type(audit.requestObject.metadata.annotations) == map &&
+          audit.requestObject.metadata.annotations.exists(k, k.startsWith('location-restart.compute.datumapis.com/'))) ||
+          (type(audit.requestObject) == list && !audit.requestObject.exists(p, p.op != 'test' && (p.path == '' || p.path == '/spec' || p.path.startsWith('/spec/') || (p.op == 'move' && p.from.startsWith('/spec')))) &&
+          audit.requestObject.exists(p, p.op in ['add', 'replace', 'remove'] && p.path.startsWith('/metadata/annotations/location-restart.compute.datumapis.com~1'))))
+      summary: "{{ actor }} restarted workload {{ link(audit.objectRef.name, audit.objectRef) }} in one of its locations"
+
+    # Scaling reads the resulting replica counts from the stored workload, by
+    # the index of the one placement the patch touched. A patch must change a
+    # replica count; autoscaling metrics may change with it (datumctl compute
+    # scale --max=10 --cpu-percent=70, or --max=0), but a patch of metrics
+    # alone is not a scale.
+    - name: scale
+      match: >-
+        !audit.user.username.startsWith('system:') && audit.verb in ['update', 'patch'] && !has(audit.objectRef.subresource) && audit.responseStatus.code >= 200 && audit.responseStatus.code < 300 && !(has(audit.requestURI) && audit.requestURI.contains('dryRun='))
+        &&
+        type(audit.requestObject) == list && audit.requestObject.exists(p, p.op != 'test' && (p.op in ['add', 'replace', 'remove'] && p.path.matches('^/spec/placements/[0-9]+/scaleSettings/(minReplicas|maxReplicas)$'))) &&
+        audit.requestObject.all(p, p.op == 'test' || (p.op in ['add', 'replace', 'remove'] && p.path.matches('^/spec/placements/[0-9]+/scaleSettings/(minReplicas|maxReplicas|metrics(/.*)?)$')) || !(p.path == '' || p.path == '/spec' || p.path.startsWith('/spec/') || (p.op == 'move' && p.from.startsWith('/spec'))))
+        &&
+        has(audit.responseObject.spec) && has(audit.responseObject.spec.placements) && size([0, 1, 2, 3, 4, 5, 6, 7, 8, 9].filter(i, i < size(audit.responseObject.spec.placements) && audit.requestObject.exists(p, p.path.startsWith('/spec/placements/' + string(i) + '/scaleSettings/')))) == 1 &&
+        [0, 1, 2, 3, 4, 5, 6, 7, 8, 9].filter(i, i < size(audit.responseObject.spec.placements) && audit.requestObject.exists(p, p.path.startsWith('/spec/placements/' + string(i) + '/scaleSettings/'))).map(i, audit.responseObject.spec.placements[i]).all(pl, has(pl.name) && has(pl.scaleSettings) && has(pl.scaleSettings.minReplicas))
+      summary: "{{ actor }} scaled workload {{ link(audit.objectRef.name, audit.objectRef) }} to {{ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9].filter(i, i < size(audit.responseObject.spec.placements) && audit.requestObject.exists(p, p.path.startsWith('/spec/placements/' + string(i) + '/scaleSettings/'))).map(i, audit.responseObject.spec.placements[i]).map(pl, (has(pl.scaleSettings.maxReplicas) && pl.scaleSettings.maxReplicas != pl.scaleSettings.minReplicas ? 'between ' + string(pl.scaleSettings.minReplicas) + ' and ' + string(pl.scaleSettings.maxReplicas) + ' replicas' : string(pl.scaleSettings.minReplicas) + (pl.scaleSettings.minReplicas == 1 ? ' replica' : ' replicas')) + ' in placement ' + pl.name)[0] }}"
+
+    - name: scale-placements
+      match: >-
+        !audit.user.username.startsWith('system:') && audit.verb in ['update', 'patch'] && !has(audit.objectRef.subresource) && audit.responseStatus.code >= 200 && audit.responseStatus.code < 300 && !(has(audit.requestURI) && audit.requestURI.contains('dryRun='))
+        &&
+        type(audit.requestObject) == list && audit.requestObject.exists(p, p.op != 'test' && (p.op in ['add', 'replace', 'remove'] && p.path.matches('^/spec/placements/[0-9]+/scaleSettings/(minReplicas|maxReplicas)$'))) &&
+        audit.requestObject.all(p, p.op == 'test' || (p.op in ['add', 'replace', 'remove'] && p.path.matches('^/spec/placements/[0-9]+/scaleSettings/(minReplicas|maxReplicas|metrics(/.*)?)$')) || !(p.path == '' || p.path == '/spec' || p.path.startsWith('/spec/') || (p.op == 'move' && p.from.startsWith('/spec'))))
+      summary: "{{ actor }} scaled workload {{ link(audit.objectRef.name, audit.objectRef) }}"
+
+    # Image changes name the resulting image, and the container when there is
+    # more than one.
+    - name: image
+      match: >-
+        !audit.user.username.startsWith('system:') && audit.verb in ['update', 'patch'] && !has(audit.objectRef.subresource) && audit.responseStatus.code >= 200 && audit.responseStatus.code < 300 && !(has(audit.requestURI) && audit.requestURI.contains('dryRun='))
+        &&
+        type(audit.requestObject) == list && audit.requestObject.exists(p, p.op != 'test' && (p.op in ['add', 'replace'] && p.path.matches('^/spec/template/spec/runtime/sandbox/containers/[0-9]+/image$'))) &&
+        audit.requestObject.all(p, p.op == 'test' || (p.op in ['add', 'replace'] && p.path.matches('^/spec/template/spec/runtime/sandbox/containers/[0-9]+/image$')) || !(p.path == '' || p.path == '/spec' || p.path.startsWith('/spec/') || (p.op == 'move' && p.from.startsWith('/spec'))))
+        &&
+        has(audit.responseObject.spec) && has(audit.responseObject.spec.template) && has(audit.responseObject.spec.template.spec) && has(audit.responseObject.spec.template.spec.runtime) && has(audit.responseObject.spec.template.spec.runtime.sandbox) && has(audit.responseObject.spec.template.spec.runtime.sandbox.containers) && size([0, 1, 2, 3, 4, 5, 6, 7, 8, 9].filter(i, i < size(audit.responseObject.spec.template.spec.runtime.sandbox.containers) && audit.requestObject.exists(p, p.path == '/spec/template/spec/runtime/sandbox/containers/' + string(i) + '/image'))) == 1
+      summary: "{{ actor }} changed the image of {{ size(audit.responseObject.spec.template.spec.runtime.sandbox.containers) > 1 ? 'container ' + audit.responseObject.spec.template.spec.runtime.sandbox.containers[[0, 1, 2, 3, 4, 5, 6, 7, 8, 9].filter(i, i < size(audit.responseObject.spec.template.spec.runtime.sandbox.containers) && audit.requestObject.exists(p, p.path == '/spec/template/spec/runtime/sandbox/containers/' + string(i) + '/image'))[0]].name + ' in ' : '' }}workload {{ link(audit.objectRef.name, audit.objectRef) }} to {{ audit.responseObject.spec.template.spec.runtime.sandbox.containers[[0, 1, 2, 3, 4, 5, 6, 7, 8, 9].filter(i, i < size(audit.responseObject.spec.template.spec.runtime.sandbox.containers) && audit.requestObject.exists(p, p.path == '/spec/template/spec/runtime/sandbox/containers/' + string(i) + '/image'))[0]].image }}"
+
+    - name: images
+      match: >-
+        !audit.user.username.startsWith('system:') && audit.verb in ['update', 'patch'] && !has(audit.objectRef.subresource) && audit.responseStatus.code >= 200 && audit.responseStatus.code < 300 && !(has(audit.requestURI) && audit.requestURI.contains('dryRun='))
+        &&
+        type(audit.requestObject) == list && audit.requestObject.exists(p, p.op != 'test' && (p.op in ['add', 'replace'] && p.path.matches('^/spec/template/spec/runtime/sandbox/containers/[0-9]+/image$'))) &&
+        audit.requestObject.all(p, p.op == 'test' || (p.op in ['add', 'replace'] && p.path.matches('^/spec/template/spec/runtime/sandbox/containers/[0-9]+/image$')) || !(p.path == '' || p.path == '/spec' || p.path.startsWith('/spec/') || (p.op == 'move' && p.from.startsWith('/spec'))))
+      summary: "{{ actor }} changed the {{ size(audit.requestObject.filter(p, p.op in ['add', 'replace'] && p.path.matches('^/spec/template/spec/runtime/sandbox/containers/[0-9]+/image$'))) > 1 ? 'images' : 'image' }} of workload {{ link(audit.objectRef.name, audit.objectRef) }}"
+
+    # Environment values can be secrets, so they are never named.
+    - name: environment
+      match: >-
+        !audit.user.username.startsWith('system:') && audit.verb in ['update', 'patch'] && !has(audit.objectRef.subresource) && audit.responseStatus.code >= 200 && audit.responseStatus.code < 300 && !(has(audit.requestURI) && audit.requestURI.contains('dryRun='))
+        &&
+        type(audit.requestObject) == list && audit.requestObject.exists(p, p.op != 'test' && (p.path.matches('^/spec/template/spec/runtime/sandbox/containers/[0-9]+/(env|envFrom)(/.*)?$'))) &&
+        audit.requestObject.all(p, p.op == 'test' || (p.path.matches('^/spec/template/spec/runtime/sandbox/containers/[0-9]+/(env|envFrom)(/.*)?$')) || !(p.path == '' || p.path == '/spec' || p.path.startsWith('/spec/') || (p.op == 'move' && p.from.startsWith('/spec'))))
+      summary: "{{ actor }} updated the environment variables of workload {{ link(audit.objectRef.name, audit.objectRef) }}"
+
+    # The instance type is read from the stored workload, which admission defaults.
+    - name: instance-type
+      match: >-
+        !audit.user.username.startsWith('system:') && audit.verb in ['update', 'patch'] && !has(audit.objectRef.subresource) && audit.responseStatus.code >= 200 && audit.responseStatus.code < 300 && !(has(audit.requestURI) && audit.requestURI.contains('dryRun='))
+        && (
+          (type(audit.requestObject) == list && audit.requestObject.exists(p, p.op != 'test' && (p.op in ['add', 'replace'] && (p.path == '/spec/template/spec/runtime/resources/instanceType' || (p.path == '/spec/template/spec/runtime/resources' && type(p.value) == map && p.value.all(k, k == 'instanceType'))))) &&
+          audit.requestObject.all(p, p.op == 'test' || (p.op in ['add', 'replace'] && (p.path == '/spec/template/spec/runtime/resources/instanceType' || (p.path == '/spec/template/spec/runtime/resources' && type(p.value) == map && p.value.all(k, k == 'instanceType')))) || !(p.path == '' || p.path == '/spec' || p.path.startsWith('/spec/') || (p.op == 'move' && p.from.startsWith('/spec'))))) ||
+          (type(audit.requestObject) == map && audit.verb == 'patch' && has(audit.requestObject.spec) && audit.requestObject.spec.all(k, k == 'template') &&
+          has(audit.requestObject.spec.template) && audit.requestObject.spec.template.all(k, k == 'spec') &&
+          has(audit.requestObject.spec.template.spec) && audit.requestObject.spec.template.spec.all(k, k == 'runtime') &&
+          has(audit.requestObject.spec.template.spec.runtime) && audit.requestObject.spec.template.spec.runtime.all(k, k == 'resources') &&
+          has(audit.requestObject.spec.template.spec.runtime.resources) && audit.requestObject.spec.template.spec.runtime.resources.all(k, k == 'instanceType') && has(audit.requestObject.spec.template.spec.runtime.resources.instanceType))) &&
+        has(audit.responseObject.spec) && has(audit.responseObject.spec.template) && has(audit.responseObject.spec.template.spec) && has(audit.responseObject.spec.template.spec.runtime) && has(audit.responseObject.spec.template.spec.runtime.resources) && has(audit.responseObject.spec.template.spec.runtime.resources.instanceType)
+      summary: "{{ actor }} changed the instance type of workload {{ link(audit.objectRef.name, audit.objectRef) }} to {{ audit.responseObject.spec.template.spec.runtime.resources.instanceType }}"
+
+    - name: placement-added
+      match: >-
+        !audit.user.username.startsWith('system:') && audit.verb in ['update', 'patch'] && !has(audit.objectRef.subresource) && audit.responseStatus.code >= 200 && audit.responseStatus.code < 300 && !(has(audit.requestURI) && audit.requestURI.contains('dryRun='))
+        &&
+        type(audit.requestObject) == list && audit.requestObject.exists(p, p.op != 'test' && (p.op == 'add' && p.path.matches('^/spec/placements/([0-9]+|-)$') && type(p.value) == map && has(p.value.name))) &&
+        audit.requestObject.all(p, p.op == 'test' || (p.op == 'add' && p.path.matches('^/spec/placements/([0-9]+|-)$') && type(p.value) == map && has(p.value.name)) || !(p.path == '' || p.path == '/spec' || p.path.startsWith('/spec/') || (p.op == 'move' && p.from.startsWith('/spec'))))
+        &&
+        size(audit.requestObject.filter(p, p.op == 'add' && p.path.matches('^/spec/placements/([0-9]+|-)$') && type(p.value) == map && has(p.value.name))) == 1
+      summary: "{{ actor }} added placement {{ audit.requestObject.filter(p, p.op == 'add' && p.path.matches('^/spec/placements/([0-9]+|-)$') && type(p.value) == map && has(p.value.name))[0].value.name }} to workload {{ link(audit.objectRef.name, audit.objectRef) }}"
+
+    # A removal names an index, not a placement, so the placement goes unnamed.
+    - name: placement-removed
+      match: >-
+        !audit.user.username.startsWith('system:') && audit.verb in ['update', 'patch'] && !has(audit.objectRef.subresource) && audit.responseStatus.code >= 200 && audit.responseStatus.code < 300 && !(has(audit.requestURI) && audit.requestURI.contains('dryRun='))
+        &&
+        type(audit.requestObject) == list && audit.requestObject.exists(p, p.op != 'test' && (p.op == 'remove' && p.path.matches('^/spec/placements/[0-9]+$'))) &&
+        audit.requestObject.all(p, p.op == 'test' || (p.op == 'remove' && p.path.matches('^/spec/placements/[0-9]+$')) || !(p.path == '' || p.path == '/spec' || p.path.startsWith('/spec/') || (p.op == 'move' && p.from.startsWith('/spec'))))
+      summary: "{{ actor }} removed {{ size(audit.requestObject.filter(p, p.op == 'remove' && p.path.matches('^/spec/placements/[0-9]+$'))) == 1 ? 'a placement' : string(size(audit.requestObject.filter(p, p.op == 'remove' && p.path.matches('^/spec/placements/[0-9]+$')))) + ' placements' }} from workload {{ link(audit.objectRef.name, audit.objectRef) }}"
+
+    - name: locations
+      match: >-
+        !audit.user.username.startsWith('system:') && audit.verb in ['update', 'patch'] && !has(audit.objectRef.subresource) && audit.responseStatus.code >= 200 && audit.responseStatus.code < 300 && !(has(audit.requestURI) && audit.requestURI.contains('dryRun='))
+        &&
+        type(audit.requestObject) == list && audit.requestObject.exists(p, p.op != 'test' && (p.path.matches('^/spec/placements/[0-9]+/(locations|locationSelector|cityCodes)(/.*)?$'))) &&
+        audit.requestObject.all(p, p.op == 'test' || (p.path.matches('^/spec/placements/[0-9]+/(locations|locationSelector|cityCodes)(/.*)?$')) || !(p.path == '' || p.path == '/spec' || p.path.startsWith('/spec/') || (p.op == 'move' && p.from.startsWith('/spec'))))
+      summary: "{{ actor }} changed the locations of workload {{ link(audit.objectRef.name, audit.objectRef) }}"
+
+    # Any other spec change, including a whole-object update, where what changed
+    # cannot be told without the previous object. Activity records the
+    # field-level changes alongside.
     - name: update
       match: "!audit.user.username.startsWith('system:') && audit.verb in ['update', 'patch'] && !has(audit.objectRef.subresource) && (type(audit.requestObject) == map ? has(audit.requestObject.spec) : type(audit.requestObject) == list && audit.requestObject.exists(patch, patch.op in ['add', 'remove', 'replace', 'copy', 'move'] && (patch.path == '' || patch.path == '/spec' || patch.path.startsWith('/spec/') || (patch.op == 'move' && (patch.from == '/spec' || patch.from.startsWith('/spec/')))))) && audit.responseStatus.code >= 200 && audit.responseStatus.code < 300 && !(has(audit.requestURI) && audit.requestURI.contains('dryRun='))"
       summary: "{{ actor }} updated workload {{ link(audit.objectRef.name, audit.objectRef) }}"

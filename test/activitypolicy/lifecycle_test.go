@@ -79,7 +79,7 @@ func TestInstanceLifecycle(t *testing.T) {
 			instanceInLocation + " could not start because of its configuration: secret db not found"},
 		{"InstanceCrashing", "exited with code 1", instanceInLocation + " keeps crashing: exited with code 1"},
 		{"Failed", "", instanceInLocation + " failed"},
-		{"Terminating", "Scaling down to 1 replicas", instanceInLocation + " is shutting down: Scaling down to 1 replicas"},
+		{"Terminating", "Scaling down to 1 replica", instanceInLocation + " is shutting down: Scaling down to 1 replica"},
 	} {
 		t.Run(tc.reason, func(t *testing.T) {
 			_, summary := summarizeEvent(t, p, instanceEvent(tc.reason, tc.note))

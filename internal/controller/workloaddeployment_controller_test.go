@@ -1279,11 +1279,11 @@ func TestWorkloadDeploymentReconcile_RecordsScaleDown(t *testing.T) {
 	}
 	require.Len(t, byReason, 2)
 	scaled := byReason[eventReasonDeploymentScaled]
-	assert.Equal(t, "Scaled from 2 to 1 replicas", scaled.Note)
+	assert.Equal(t, "Scaled from 2 to 1 replica", scaled.Note)
 	assert.Equal(t, wdControllerTestWorkload, scaled.Related.Name)
 	terminating := byReason[eventReasonInstanceTerminating]
 	assert.Equal(t, wdControllerTestName+"-1", terminating.Regarding.Name)
-	assert.Equal(t, "Scaling down to 1 replicas", terminating.Note)
+	assert.Equal(t, "Scaling down to 1 replica", terminating.Note)
 	assert.Equal(t, wdControllerTestWorkload, terminating.Related.Name)
 }
 

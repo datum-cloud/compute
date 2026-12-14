@@ -200,7 +200,7 @@ func (w *lifecycleEventWriter) recordInstanceTerminating(
 	}
 	note := "Replacing it with the deployment's current template"
 	if index, err := strconv.Atoi(instance.Labels[computev1alpha.InstanceIndexLabel]); err == nil && int32(index) >= desiredReplicas {
-		note = fmt.Sprintf("Scaling down to %d replicas", desiredReplicas)
+		note = "Scaling down to " + replicaCount(desiredReplicas)
 	}
 	w.recordInstance(ctx, cl, instance, corev1.EventTypeNormal, eventReasonInstanceTerminating, note)
 }
@@ -219,5 +219,13 @@ func (w *lifecycleEventWriter) recordDeploymentScaled(
 	}
 	w.record(ctx, cl, computeObjectReference("WorkloadDeployment", deployment),
 		deployment.Spec.WorkloadRef.Name, deployment.Spec.WorkloadRef.UID,
-		corev1.EventTypeNormal, eventReasonDeploymentScaled, fmt.Sprintf("Scaled from %d to %d replicas", from, to))
+		corev1.EventTypeNormal, eventReasonDeploymentScaled, fmt.Sprintf("Scaled from %d to %s", from, replicaCount(to)))
+}
+
+// replicaCount reads "1 replica" or "N replicas".
+func replicaCount(n int32) string {
+	if n == 1 {
+		return "1 replica"
+	}
+	return fmt.Sprintf("%d replicas", n)
 }
