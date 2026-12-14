@@ -304,7 +304,9 @@ export function useComputeEnablement(projectId: string | undefined): ComputeEnab
 // Network below. Names below are per-deploy
 // (`datum-demo-<suffix>` / `datum-demo-net-<suffix>`) rather than fixed, and
 // every object carries `app.kubernetes.io/managed-by: compute-portal-demo` —
-// see `randomDemoSuffix`/`DEMO_LABELS` below. Verified on staging 2026-09-17:
+// see `randomDemoSuffix`/`DEMO_LABELS` below. Verified on staging 2026-09-17
+// with an earlier image; the image is now the Datum-owned build that
+// datum-labs/compute-network-demo publishes, pinned by its index digest:
 //
 //   apiVersion: networking.datumapis.com/v1alpha
 //   kind: Network
@@ -329,7 +331,7 @@ export function useComputeEnablement(projectId: string | undefined): ComputeEnab
 //           sandbox:
 //             containers:
 //             - name: mesh
-//               image: index.docker.io/scotwells/global-mesh-uk@sha256:6bfeb06ad16e395a6642145024427e37589c4fae33c4ca9932e10704cf7e46d9
+//               image: ghcr.io/datum-labs/compute-network-demo-microvm@sha256:09ee77e7b627febc7c4c26388dcb9599beb18b9505235d99c6557b9e2ac3b9a0
 //               ports: [{name: http, port: 8080, protocol: TCP}]
 //               env: [{name: DEMO_MODE, value: simulate}]
 //               securityContext:
@@ -406,7 +408,7 @@ function demoWorkloadPayload(workloadName: string, networkName: string) {
                 {
                   name: 'mesh',
                   image:
-                    'index.docker.io/scotwells/global-mesh-uk@sha256:6bfeb06ad16e395a6642145024427e37589c4fae33c4ca9932e10704cf7e46d9',
+                    'ghcr.io/datum-labs/compute-network-demo-microvm@sha256:09ee77e7b627febc7c4c26388dcb9599beb18b9505235d99c6557b9e2ac3b9a0',
                   ports: [{ name: 'http', port: 8080, protocol: 'TCP' }],
                   env: [{ name: 'DEMO_MODE', value: 'simulate' }],
                   securityContext: {
