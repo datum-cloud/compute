@@ -9,12 +9,14 @@ import (
 
 // Metric reason label values for quota_eval_failures_total.
 const (
-	ReasonBackendUnavailable    = "backend_unavailable"
-	ReasonProjectNotFound       = "project_not_found"
-	ReasonNamespaceNotFound     = "namespace_not_found"
-	ReasonMisconfigured         = "misconfigured"
-	ReasonProjectIDUnresolvable = "project_id_unresolvable"
-	ReasonNoBudget              = "no_budget"
+	ReasonBackendUnavailable       = "backend_unavailable"
+	ReasonBackendUnauthorized      = "backend_unauthorized"
+	ReasonProjectNotFound          = "project_not_found"
+	ReasonNamespaceNotFound        = "namespace_not_found"
+	ReasonMisconfigured            = "misconfigured"
+	ReasonProjectIDUnresolvable    = "project_id_unresolvable"
+	ReasonProjectLookupUnavailable = "project_lookup_unavailable"
+	ReasonNoBudget                 = "no_budget"
 )
 
 var (

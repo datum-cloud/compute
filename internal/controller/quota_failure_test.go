@@ -52,3 +52,26 @@ func TestQuotaBackendUnreachable(t *testing.T) {
 		assert.Equal(t, tc.want, quotaBackendUnreachable(tc.err), tc.name)
 	}
 }
+
+func TestQuotaCredentialRefused(t *testing.T) {
+	t.Parallel()
+
+	gr := schema.GroupResource{Group: testQuotaAPIGroup, Resource: testQuotaResource}
+	cases := []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"401", apierrors.NewUnauthorized("expired"), true},
+		{"wrapped 401", fmt.Errorf("failed getting resource claim: %w", apierrors.NewUnauthorized("expired")), true},
+		{"403", apierrors.NewForbidden(gr, "claim", fmt.Errorf("revoked")), true},
+		{"503", apierrors.NewServiceUnavailable("down"), false},
+		{"429", apierrors.NewTooManyRequests("throttled", 1), false},
+		{"400", apierrors.NewBadRequest("bad"), false},
+		{"connection refused", errQuotaConnRefused, false},
+		{"plain error", fmt.Errorf("unknown instance type"), false},
+	}
+	for _, tc := range cases {
+		assert.Equal(t, tc.want, quotaCredentialRefused(tc.err), tc.name)
+	}
+}

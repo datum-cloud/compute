@@ -1251,6 +1251,7 @@ func quotaGrantedAtGeneration(instance *computev1alpha.Instance) bool {
 func quotaUnchecked(cond *metav1.Condition) bool {
 	return cond != nil && cond.Status == metav1.ConditionUnknown &&
 		(cond.Reason == computev1alpha.InstanceQuotaGrantedReasonBackendUnavailable ||
+			cond.Reason == computev1alpha.InstanceQuotaGrantedReasonBackendUnauthorized ||
 			cond.Reason == computev1alpha.InstanceQuotaGrantedReasonProjectIDUnresolvable)
 }
 
@@ -1483,9 +1484,10 @@ func (r *InstanceReconciler) reconcileQuotaClaim(ctx context.Context, clusterNam
 		// Transient (namespace API unreachable) or permanent (identity labels
 		// missing). Either way the failure is surfaced as a condition, an event
 		// and an error return, instead of silently parking the instance at
-		// PendingEvaluation. Only the transient case is Unknown.
+		// PendingEvaluation. Only the transient case is Unknown, and it counts
+		// as project_lookup_unavailable because it keeps an existing grant.
 		msg := fmt.Sprintf("Could not resolve project ID: %v", err)
-		return r.failQuotaCheck(instance, err, msg, quotaProjectUnresolvable, quotaProjectUnresolvable), fmt.Errorf("resolving project ID for instance %s/%s: %w", instance.Namespace, instance.Name, err)
+		return r.failQuotaCheck(instance, err, msg, quotaProjectLookupUnavailable, quotaProjectUnresolvable), fmt.Errorf("resolving project ID for instance %s/%s: %w", instance.Namespace, instance.Name, err)
 	}
 
 	projectClient, err := r.quotaClientManager.ClientForProject(ctx, projectID, r.scheme)
@@ -1497,7 +1499,7 @@ func (r *InstanceReconciler) reconcileQuotaClaim(ctx context.Context, clusterNam
 	claimNamespace, err := r.resolveProjectNamespace(ctx, clusterName, instance)
 	if err != nil {
 		msg := fmt.Sprintf("Could not resolve project namespace: %v", err)
-		return r.failQuotaCheck(instance, err, msg, quotaProjectUnresolvable, quotaProjectUnresolvable), fmt.Errorf("resolving project namespace for instance %s/%s: %w", instance.Namespace, instance.Name, err)
+		return r.failQuotaCheck(instance, err, msg, quotaProjectLookupUnavailable, quotaProjectUnresolvable), fmt.Errorf("resolving project namespace for instance %s/%s: %w", instance.Namespace, instance.Name, err)
 	}
 
 	claimName := quotaClaimName(instance)
@@ -1622,6 +1624,13 @@ func (r *InstanceReconciler) classifyCreateError(
 		reason = computev1alpha.InstanceQuotaGrantedReasonMisconfigured
 		metricLabel = quotametrics.ReasonMisconfigured
 		msg = fmt.Sprintf("Quota admission rejected ResourceClaim for project %q: %v", projectID, err)
+	case apierrors.IsUnauthorized(err):
+		// The backend refused compute's credential, which says nothing about
+		// the project's quota: Unknown, so an earlier decision stands.
+		status = metav1.ConditionUnknown
+		reason = computev1alpha.InstanceQuotaGrantedReasonBackendUnauthorized
+		metricLabel = quotametrics.ReasonBackendUnauthorized
+		msg = fmt.Sprintf("Quota backend refused compute's credential creating ResourceClaim: %v", err)
 	case quotaBackendUnreachable(err):
 		// No answer from the backend: Unknown, so an earlier decision stands.
 		status = metav1.ConditionUnknown

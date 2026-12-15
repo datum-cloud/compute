@@ -24,14 +24,17 @@ service that evaluates it, and not the request compute files against it.
    | `PendingEvaluation` | The check has not finished yet | Nobody — wait |
    | `QuotaBackendUnavailable` | Datum could not reach the service that checks quota | Datum |
 
-   `QuotaMisconfigured`, `QuotaProjectNotFound`, `QuotaNamespaceNotFound`, and
-   `QuotaProjectIDUnresolvable` are all Datum's to fix too.
+   `QuotaBackendUnauthorized`, `QuotaMisconfigured`, `QuotaProjectNotFound`,
+   `QuotaNamespaceNotFound`, and `QuotaProjectIDUnresolvable` are all Datum's
+   to fix too.
 
    `QuotaBackendUnavailable` is `Unknown`, not `False`: Datum could not reach
    the quota service, so nothing was turned down. An instance already running
    with quota for its current spec keeps it through the outage and keeps
    serving, so do not tell the customer it was stopped. An instance still
    waiting, or one whose spec changed, is held until the service answers.
+   `QuotaBackendUnauthorized` works the same way: the quota service refused
+   Datum's own access, which says nothing about the customer's quota.
 
    The first two are the pair that matters. Being over quota and having no
    quota at all read the same to a customer and lead to opposite advice: one

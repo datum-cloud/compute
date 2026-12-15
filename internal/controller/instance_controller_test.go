@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
@@ -1427,12 +1428,23 @@ func TestReconcileQuotaFailureModes(t *testing.T) {
 		assert.NotNil(t, last.Regarding)
 	})
 
+	// evalFailures reads the quota failure counter for one reason label.
+	evalFailures := func(reason string) float64 {
+		return testutil.ToFloat64(quota.EvalFailuresTotal.WithLabelValues(reason))
+	}
+
 	t.Run("FM-2b: backend unreachable keeps a grant for the current spec", func(t *testing.T) {
 		fakeRecorder := newCapturingEventRecorder(10)
 		r, projectClient := newReconcilerForInstance(t, makeGrantedInstance(3, 3), backendDown, fakeRecorder)
+		unavailableBefore := evalFailures(quota.ReasonBackendUnavailable)
+		unauthorizedBefore := evalFailures(quota.ReasonBackendUnauthorized)
 
 		_, err := r.Reconcile(context.Background(), reconcileReq())
 		require.Error(t, err, "the transient failure must still requeue with backoff")
+		assert.Equal(t, unavailableBefore+1, evalFailures(quota.ReasonBackendUnavailable),
+			"an outage counts as backend_unavailable")
+		assert.Equal(t, unauthorizedBefore, evalFailures(quota.ReasonBackendUnauthorized),
+			"an outage is not a credential failure")
 
 		var updated computev1alpha.Instance
 		require.NoError(t, projectClient.Get(context.Background(),
@@ -1550,7 +1562,9 @@ func TestReconcileQuotaFailureModes(t *testing.T) {
 					fmt.Errorf("access revoked"))
 			},
 		}
-		r, projectClient := newReconcilerForInstance(t, makeGrantedInstance(3, 3), forbidden, newCapturingEventRecorder(10))
+		fakeRecorder := newCapturingEventRecorder(10)
+		r, projectClient := newReconcilerForInstance(t, makeGrantedInstance(3, 3), forbidden, fakeRecorder)
+		unauthorizedBefore := evalFailures(quota.ReasonBackendUnauthorized)
 
 		_, err := r.Reconcile(context.Background(), reconcileReq())
 		require.Error(t, err)
@@ -1564,6 +1578,139 @@ func TestReconcileQuotaFailureModes(t *testing.T) {
 		assert.Equal(t, metav1.ConditionTrue, quotaCond.Status,
 			"a 403 on the read refuses compute's credential, not the project, so the grant stands")
 		assert.Contains(t, quotaCond.Message, "could not be re-checked")
+
+		assert.Equal(t, unauthorizedBefore+1, evalFailures(quota.ReasonBackendUnauthorized),
+			"a refused credential counts as backend_unauthorized, so it can page")
+		select {
+		case event := <-fakeRecorder.Events:
+			assert.Contains(t, event, computev1alpha.InstanceQuotaGrantedReasonBackendUnauthorized)
+		default:
+			t.Error("expected a Warning event for the refused credential, got none")
+		}
+	})
+
+	unauthorizedRead := interceptor.Funcs{
+		Get: func(_ context.Context, _ client.WithWatch, _ client.ObjectKey, _ client.Object, _ ...client.GetOption) error {
+			return apierrors.NewUnauthorized("token expired")
+		},
+	}
+
+	t.Run("FM-2g: a 401 on the claim read keeps a grant and counts as backend_unauthorized", func(t *testing.T) {
+		fakeRecorder := newCapturingEventRecorder(10)
+		r, projectClient := newReconcilerForInstance(t, makeGrantedInstance(3, 3), unauthorizedRead, fakeRecorder)
+		unavailableBefore := evalFailures(quota.ReasonBackendUnavailable)
+		unauthorizedBefore := evalFailures(quota.ReasonBackendUnauthorized)
+
+		_, err := r.Reconcile(context.Background(), reconcileReq())
+		require.Error(t, err, "a refused credential must still requeue with backoff")
+
+		var updated computev1alpha.Instance
+		require.NoError(t, projectClient.Get(context.Background(),
+			types.NamespacedName{Namespace: testNS, Name: testInstance}, &updated))
+
+		quotaCond := apimeta.FindStatusCondition(updated.Status.Conditions, computev1alpha.InstanceQuotaGranted)
+		require.NotNil(t, quotaCond)
+		assert.Equal(t, metav1.ConditionTrue, quotaCond.Status,
+			"a broken compute credential must not take a granted instance out of service")
+		assert.Contains(t, quotaCond.Message, "could not be re-checked")
+		assert.Contains(t, quotaCond.Message, "token expired")
+
+		readyCond := apimeta.FindStatusCondition(updated.Status.Conditions, computev1alpha.InstanceReady)
+		require.NotNil(t, readyCond)
+		assert.NotEqual(t, computev1alpha.InstanceProgrammedReasonPendingQuota, readyCond.Reason)
+
+		assert.Equal(t, unauthorizedBefore+1, evalFailures(quota.ReasonBackendUnauthorized))
+		assert.Equal(t, unavailableBefore, evalFailures(quota.ReasonBackendUnavailable),
+			"a credential failure is kept apart from an outage, so each gets its own alert")
+		select {
+		case event := <-fakeRecorder.Events:
+			assert.Contains(t, event, computev1alpha.InstanceQuotaGrantedReasonBackendUnauthorized)
+		default:
+			t.Error("expected a Warning event for the refused credential, got none")
+		}
+	})
+
+	t.Run("FM-2h: a 401 on the claim read holds an instance with no grant", func(t *testing.T) {
+		r, projectClient := newReconcilerWithInterceptor(t, unauthorizedRead, newCapturingEventRecorder(10))
+
+		_, err := r.Reconcile(context.Background(), reconcileReq())
+		require.Error(t, err)
+
+		var updated computev1alpha.Instance
+		require.NoError(t, projectClient.Get(context.Background(),
+			types.NamespacedName{Namespace: testNS, Name: testInstance}, &updated))
+
+		quotaCond := apimeta.FindStatusCondition(updated.Status.Conditions, computev1alpha.InstanceQuotaGranted)
+		require.NotNil(t, quotaCond)
+		assert.Equal(t, metav1.ConditionUnknown, quotaCond.Status,
+			"no quota decision was made, so the status is Unknown, not False")
+		assert.Equal(t, computev1alpha.InstanceQuotaGrantedReasonBackendUnauthorized, quotaCond.Reason)
+
+		readyCond := apimeta.FindStatusCondition(updated.Status.Conditions, computev1alpha.InstanceReady)
+		require.NotNil(t, readyCond)
+		assert.Equal(t, computev1alpha.InstanceProgrammedReasonPendingQuota, readyCond.Reason,
+			"an instance never granted quota stays held while the credential is refused")
+	})
+
+	t.Run("FM-2i: a 401 on claim create is Unknown with QuotaBackendUnauthorized", func(t *testing.T) {
+		unauthorizedCreate := interceptor.Funcs{
+			Get: func(_ context.Context, _ client.WithWatch, _ client.ObjectKey, _ client.Object, _ ...client.GetOption) error {
+				return apierrors.NewNotFound(
+					schema.GroupResource{Group: testQuotaAPIGroup, Resource: testQuotaResource}, "claim")
+			},
+			Create: func(_ context.Context, _ client.WithWatch, _ client.Object, _ ...client.CreateOption) error {
+				return apierrors.NewUnauthorized("token expired")
+			},
+		}
+		unauthorizedBefore := evalFailures(quota.ReasonBackendUnauthorized)
+		r, projectClient := newReconcilerWithInterceptor(t, unauthorizedCreate, newCapturingEventRecorder(10))
+
+		_, err := r.Reconcile(context.Background(), reconcileReq())
+		require.Error(t, err)
+
+		var updated computev1alpha.Instance
+		require.NoError(t, projectClient.Get(context.Background(),
+			types.NamespacedName{Namespace: testNS, Name: testInstance}, &updated))
+
+		quotaCond := apimeta.FindStatusCondition(updated.Status.Conditions, computev1alpha.InstanceQuotaGranted)
+		require.NotNil(t, quotaCond)
+		assert.Equal(t, metav1.ConditionUnknown, quotaCond.Status)
+		assert.Equal(t, computev1alpha.InstanceQuotaGrantedReasonBackendUnauthorized, quotaCond.Reason)
+		assert.Equal(t, unauthorizedBefore+1, evalFailures(quota.ReasonBackendUnauthorized))
+	})
+
+	t.Run("FM-2j: a failed project lookup keeps a grant and counts as project_lookup_unavailable", func(t *testing.T) {
+		fakeRecorder := newCapturingEventRecorder(10)
+		r, projectClient := newReconcilerForInstance(t, makeGrantedInstance(3, 3), interceptor.Funcs{}, fakeRecorder)
+		r.projectIDForInstance = func(_ context.Context, _ multicluster.ClusterName, _ *computev1alpha.Instance) (string, error) {
+			return "", fmt.Errorf("reading edge namespace: %w", errQuotaConnRefused)
+		}
+		lookupBefore := evalFailures(quota.ReasonProjectLookupUnavailable)
+		unresolvableBefore := evalFailures(quota.ReasonProjectIDUnresolvable)
+
+		_, err := r.Reconcile(context.Background(), reconcileReq())
+		require.Error(t, err)
+
+		var updated computev1alpha.Instance
+		require.NoError(t, projectClient.Get(context.Background(),
+			types.NamespacedName{Namespace: testNS, Name: testInstance}, &updated))
+
+		quotaCond := apimeta.FindStatusCondition(updated.Status.Conditions, computev1alpha.InstanceQuotaGranted)
+		require.NotNil(t, quotaCond)
+		assert.Equal(t, metav1.ConditionTrue, quotaCond.Status,
+			"a failed lookup is not an answer, so the grant stands")
+		assert.Contains(t, quotaCond.Message, "could not be re-checked")
+
+		assert.Equal(t, lookupBefore+1, evalFailures(quota.ReasonProjectLookupUnavailable),
+			"a lookup that keeps a grant has its own label, so operators can alert on it")
+		assert.Equal(t, unresolvableBefore, evalFailures(quota.ReasonProjectIDUnresolvable),
+			"project_id_unresolvable is left to a missing identity label, which drops the grant")
+		select {
+		case event := <-fakeRecorder.Events:
+			assert.Contains(t, event, computev1alpha.InstanceQuotaGrantedReasonProjectIDUnresolvable)
+		default:
+			t.Error("expected a Warning event for the failed lookup, got none")
+		}
 	})
 
 	// FM-4/FM-5: 404 on Create maps to NamespaceNotFound when the claim namespace
@@ -1904,9 +2051,17 @@ func TestReconcileQuotaFailureModes(t *testing.T) {
 		r.finalizers = finalizer.NewFinalizers()
 		require.NoError(t, r.finalizers.Register(instanceControllerFinalizer, r))
 
+		unresolvableBefore := testutil.ToFloat64(quota.EvalFailuresTotal.WithLabelValues(quota.ReasonProjectIDUnresolvable))
+		lookupBefore := testutil.ToFloat64(quota.EvalFailuresTotal.WithLabelValues(quota.ReasonProjectLookupUnavailable))
+
 		_, err := r.Reconcile(context.Background(), reconcileReq())
 		require.Error(t, err, "unresolvable identity must surface as an error, not a silent PendingEvaluation park")
 		require.ErrorIs(t, err, errProjectIdentityUnresolvable)
+		assert.Equal(t, unresolvableBefore+1,
+			testutil.ToFloat64(quota.EvalFailuresTotal.WithLabelValues(quota.ReasonProjectIDUnresolvable)))
+		assert.Equal(t, lookupBefore,
+			testutil.ToFloat64(quota.EvalFailuresTotal.WithLabelValues(quota.ReasonProjectLookupUnavailable)),
+			"a missing label is an answer, not a failed lookup")
 
 		var updated computev1alpha.Instance
 		require.NoError(t, projectClient.Get(context.Background(),
