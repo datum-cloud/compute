@@ -23,7 +23,7 @@ require (
 	k8s.io/apimachinery v0.37.4
 	k8s.io/client-go v0.37.4
 	k8s.io/component-base v0.37.4
-	k8s.io/utils v0.0.0-20261023123148-ca04ba58ecab
+	k8s.io/utils v0.0.0-20261209134722-0fdc4ec4e9cd
 	sigs.k8s.io/controller-runtime v0.25.3
 	sigs.k8s.io/gateway-api v1.5.1
 	sigs.k8s.io/multicluster-runtime v0.25.3
@@ -205,7 +205,7 @@ require (
 	github.com/google/go-containerregistry v0.21.9
 	github.com/moby/buildkit v0.31.2
 	github.com/sirupsen/logrus v1.9.4
-	github.com/tonistiigi/fsutil v0.0.0-20261103125000-e075fd9305eb
+	github.com/tonistiigi/fsutil v0.0.0-20261211084129-5fbfb202d4e0
 	go.datum.net/datumctl v0.20.1
 	go.miloapis.com/telemetry/cli v0.5.0
 	mvdan.cc/sh/v3 v3.12.0
