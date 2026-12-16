@@ -279,3 +279,62 @@ func TestPlanRuntimeClass(t *testing.T) {
 		})
 	}
 }
+
+func TestCheckImageRuntimeWarnsAboutOfficialRepo(t *testing.T) {
+	const host = "reg-default-us-central-1-0.instances.datum.internal:5000"
+	catalog := []client.Object{
+		runtimeClass(classGeneralPurpose, "virtual-machine", true),
+		runtimeClass(classUnikernel, "unikernel", false),
+	}
+	tests := []struct {
+		name  string
+		image string
+		class string
+		want  string // empty means no warning
+	}{
+		{
+			name:  "unikernel class with a folderless repo warns and suggests official/",
+			image: host + "/hello:v1",
+			class: classUnikernel,
+			want:  host + "/official/hello:v1",
+		},
+		{name: "official repo is quiet", image: host + "/official/hello:v1", class: classUnikernel},
+		{name: "namespaced repo is quiet", image: "ghcr.io/acme/api:1", class: classUnikernel},
+		{name: "container classes don't use the unikernel lookup", image: host + "/hello:v1", class: classGeneralPurpose},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var out strings.Builder
+			old := preflightWarnings
+			preflightWarnings = &out
+			t.Cleanup(func() { preflightWarnings = old })
+			called := false
+			// A failing lookup proves the warning needs no registry answer
+			// and that the deploy still proceeds.
+			lookup := func(context.Context, string) ([]string, error) {
+				called = true
+				return nil, errors.New("unreachable from here")
+			}
+
+			err := checkImageRuntime(context.Background(), newFakeClient(t, catalog...), tt.image, tt.class, lookup)
+
+			if err != nil {
+				t.Fatalf("a warning must not block the deploy: %v", err)
+			}
+			if !called {
+				t.Error("the existing registry lookup should still run exactly as before")
+			}
+			if tt.want == "" {
+				if out.Len() != 0 {
+					t.Errorf("unexpected warning: %q", out.String())
+				}
+				return
+			}
+			for _, want := range []string{"warning:", "official/hello", "Use " + tt.want + " instead."} {
+				if !strings.Contains(out.String(), want) {
+					t.Errorf("warning %q does not mention %q", out.String(), want)
+				}
+			}
+		})
+	}
+}

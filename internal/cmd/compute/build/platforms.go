@@ -8,7 +8,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/google/go-containerregistry/pkg/name"
 	v1 "github.com/google/go-containerregistry/pkg/v1"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
 	"github.com/google/go-containerregistry/pkg/v1/types"
@@ -20,11 +19,11 @@ const ComputePlatform = computePlatformOS + "/" + computePlatformArch
 // ImagePlatforms returns the platforms a registry image offers, as os/arch:
 // one per manifest in its index, or the config platform of a single manifest.
 func ImagePlatforms(ctx context.Context, image string) ([]string, error) {
-	ref, err := name.ParseReference(image)
+	ref, err := parseRegistryRef(image, nil)
 	if err != nil {
 		return nil, fmt.Errorf("parsing image reference: %w", err)
 	}
-	desc, err := remote.Get(ref, remote.WithContext(ctx), remote.WithAuthFromKeychain(registryKeychain))
+	desc, err := remote.Get(ref, registryOptions(ctx)...)
 	if err != nil {
 		return nil, registryError(ref, false, err)
 	}

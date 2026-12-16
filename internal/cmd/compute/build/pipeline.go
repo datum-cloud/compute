@@ -22,6 +22,10 @@ func Run(ctx context.Context, opts *Options) (string, error) {
 	}
 	opts.ContextDir = contextDir
 
+	if err := validateInsecureRegistries(opts.InsecureRegistries); err != nil {
+		return "", err
+	}
+
 	if opts.Kraftfile != "" {
 		if opts.DockerfileExplicit {
 			return "", &userError{message: paragraphs(
@@ -42,6 +46,9 @@ func Run(ctx context.Context, opts *Options) (string, error) {
 	}
 	if output.kind == outputRegistry {
 		opts.Ref = output.value
+		if warning := OfficialRepoWarning(output.value); warning != "" {
+			fmt.Fprintln(os.Stderr, warning+"\n")
+		}
 	} else {
 		opts.Ref = "localhost/datumctl-build:debug"
 	}

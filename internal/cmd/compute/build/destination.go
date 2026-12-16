@@ -14,7 +14,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/google/go-containerregistry/pkg/name"
 	v1 "github.com/google/go-containerregistry/pkg/v1"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
 	"golang.org/x/term"
@@ -84,7 +83,7 @@ func imageNameFor(contextDir string) string {
 // into a deploy step need to pin what they just pushed.
 func pushImage(ctx context.Context, opts *Options, img v1.Image) (string, error) {
 	task := stderrSpinner.Start("Pushing " + opts.Ref)
-	ref, err := name.ParseReference(opts.Ref)
+	ref, err := parseRegistryRef(opts.Ref, opts.InsecureRegistries)
 	if err != nil {
 		task.Done(err)
 		return "", err
@@ -106,11 +105,7 @@ func pushImage(ctx context.Context, opts *Options, img v1.Image) (string, error)
 	// Push the Compute index, not the bare image manifest, so registries expose
 	// the datum/x86_64 platform descriptor to the runtime pull path.
 	index := computeImageIndex(img)
-	err = remote.WriteIndex(ref, index,
-		remote.WithContext(ctx),
-		remote.WithAuthFromKeychain(registryKeychain),
-		remote.WithProgress(updates),
-	)
+	err = remote.WriteIndex(ref, index, append(registryOptions(ctx), remote.WithProgress(updates))...)
 	<-done
 	task.Done(err)
 	if err != nil {
