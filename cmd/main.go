@@ -570,8 +570,13 @@ func main() {
 	}
 
 	if serverConfig.WebhookServer != nil {
+		var projectReaders *computewebhook.ProjectReaders
+		if projectReaders, err = webhookProjectReaders(serverConfig); err != nil {
+			setupLog.Error(err, "unable to create project readers", "webhook", "Workload and InstanceType")
+			os.Exit(1)
+		}
 		if err = computev1alphawebhooks.SetupWorkloadWebhookWithManager(
-			mgr, serverConfig.LocationSource, instanceTypeDefault,
+			mgr, serverConfig.LocationSource, projectReaders, instanceTypeDefault,
 		); err != nil {
 			setupLog.Error(err, "unable to create webhook", "webhook", "Workload")
 			os.Exit(1)
@@ -589,11 +594,6 @@ func main() {
 		}
 		// Always registered, regardless of InstanceTypes: the gate is checked
 		// inside validation, which rejects every write with an explained reason
-		var projectReaders *computewebhook.ProjectReaders
-		if projectReaders, err = webhookProjectReaders(serverConfig); err != nil {
-			setupLog.Error(err, "unable to create project readers", "webhook", "InstanceType")
-			os.Exit(1)
-		}
 		if err = computev1alphawebhooks.SetupInstanceTypeWebhookWithManager(
 			mgr, projectReaders, instanceTypeDeprecationGracePeriod,
 		); err != nil {
