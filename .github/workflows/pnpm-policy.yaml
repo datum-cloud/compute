@@ -19,7 +19,7 @@ concurrency:
 jobs:
   pnpm-policy:
     # Checks every pnpm project in the repository: ui/consumer and ui/provider.
-    uses: datum-cloud/actions/.github/workflows/pnpm-policy.yaml@v1.31.0
+    uses: datum-cloud/actions/.github/workflows/pnpm-policy.yaml@v1.33.1
     with:
       require-pnpm: true
       require-lockfile: true
