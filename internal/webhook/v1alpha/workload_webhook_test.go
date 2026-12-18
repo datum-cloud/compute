@@ -12,14 +12,19 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	k8sruntime "k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/rest"
 	featuregatetesting "k8s.io/component-base/featuregate/testing"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
+	"sigs.k8s.io/controller-runtime/pkg/cluster"
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
+	mcmanager "sigs.k8s.io/multicluster-runtime/pkg/manager"
+	"sigs.k8s.io/multicluster-runtime/pkg/multicluster"
 
 	computev1alpha "go.datum.net/compute/api/v1alpha"
 	"go.datum.net/compute/internal/features"
+	computewebhook "go.datum.net/compute/internal/webhook"
 	"go.datum.net/compute/pkg/instancetype"
 	"go.datum.net/compute/pkg/instancetypecatalog"
 	"go.datum.net/compute/pkg/runtimeclass"
@@ -692,5 +697,34 @@ func TestInstanceTypeCatalogUnreachable(t *testing.T) {
 	}
 	if len(catalog) != 0 {
 		t.Errorf("catalog = %v, want nothing published", catalog.Names())
+	}
+}
+
+type unengagedManager struct {
+	mcmanager.Manager
+}
+
+func (unengagedManager) GetCluster(context.Context, multicluster.ClusterName) (cluster.Cluster, error) {
+	return nil, errors.New(`consumer project "project-a" not engaged: cluster not found`)
+}
+
+func TestWorkloadClusterClientBeforeProjectEngagement(t *testing.T) {
+	scheme := k8sruntime.NewScheme()
+	if err := computev1alpha.AddToScheme(scheme); err != nil {
+		t.Fatalf("AddToScheme: %v", err)
+	}
+	readers, err := computewebhook.NewProjectReaders(&rest.Config{Host: "https://milo.example"}, "provider", scheme)
+	if err != nil {
+		t.Fatalf("NewProjectReaders: %v", err)
+	}
+
+	hook := &workloadWebhook{mgr: unengagedManager{}, readers: readers}
+	ctx := computewebhook.WithClusterName(context.Background(), "project-a")
+	projectClient, err := hook.clusterClient(ctx)
+	if err != nil {
+		t.Fatalf("clusterClient before project engagement: %v", err)
+	}
+	if projectClient == nil {
+		t.Fatal("clusterClient returned no client")
 	}
 }
