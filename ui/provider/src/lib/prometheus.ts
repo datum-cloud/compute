@@ -6,7 +6,12 @@
  * `./api.ts`), not cloud-portal's `{ success, data }`.
  */
 import { ApiError, PLUGIN_ID } from './api';
-import { useQuery, type UseQueryResult } from '@tanstack/react-query';
+import {
+  keepPreviousData,
+  queryOptions,
+  useQuery,
+  type UseQueryResult,
+} from '@tanstack/react-query';
 
 const METRICS_ROUTE_PATH = '/api/metrics';
 
@@ -113,13 +118,35 @@ export function chartStepFor(timeRange: PrometheusTimeRange): string {
   return `${Math.floor(step / 3600)}h`;
 }
 
-export function usePrometheusChart(
+/** Where `prometheusChartQueryOptions` puts each part in its query key. */
+const CHART_KEY_QUERY_INDEX = 2;
+const CHART_KEY_START_INDEX = 3;
+const CHART_KEY_END_INDEX = 4;
+
+/**
+ * The last result while only the window has moved, as it does on each refresh:
+ * same query, same length. Another query or range still shows loading, so a
+ * chart never draws one thing's data under another's axes.
+ */
+function keepPreviousWhileWindowMoves<T>(query: string | undefined, lengthMs: number) {
+  return (previous: T | undefined, previousQuery?: { queryKey: readonly unknown[] }) => {
+    const key = previousQuery?.queryKey;
+    const sameChart =
+      !!key &&
+      key[CHART_KEY_QUERY_INDEX] === query &&
+      Number(key[CHART_KEY_END_INDEX]) - Number(key[CHART_KEY_START_INDEX]) === lengthMs;
+    return sameChart ? keepPreviousData(previous) : undefined;
+  };
+}
+
+export function prometheusChartQueryOptions(
   query: string | undefined,
   timeRange: PrometheusTimeRange,
   options?: { enabled?: boolean; refetchInterval?: number | false }
-): UseQueryResult<FormattedMetricData, PrometheusError> {
+) {
   const step = chartStepFor(timeRange);
-  return useQuery({
+  return queryOptions<FormattedMetricData, PrometheusError>({
+    // The order here is what the CHART_KEY_* indexes read.
     queryKey: [
       PLUGIN_ID,
       'prometheus-chart',
@@ -144,7 +171,19 @@ export function usePrometheusChart(
       }
       return failureCount < 2;
     },
+    placeholderData: keepPreviousWhileWindowMoves(
+      query,
+      timeRange.end.getTime() - timeRange.start.getTime()
+    ),
   });
+}
+
+export function usePrometheusChart(
+  query: string | undefined,
+  timeRange: PrometheusTimeRange,
+  options?: { enabled?: boolean; refetchInterval?: number | false }
+): UseQueryResult<FormattedMetricData, PrometheusError> {
+  return useQuery(prometheusChartQueryOptions(query, timeRange, options));
 }
 
 export function usePrometheusCard(

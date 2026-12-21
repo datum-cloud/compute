@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import { QueryClient, QueryObserver } from '@tanstack/react-query';
 import {
   keepPreviousInProject,
+  prometheusChartQueryOptions,
   fetchPrometheusLabelValues,
   metricErrorMessage,
   O11Y_METRICS_API_PATH,
@@ -8,6 +10,7 @@ import {
   queryInstant,
   queryRange,
   shouldRetryMetrics,
+  type FormattedMetricData,
 } from './prometheus';
 import { formatForCard, formatForChart, formatValue, seriesColor, seriesName } from './prometheus-format';
 
@@ -234,5 +237,58 @@ describe('keepPreviousInProject', () => {
 
   test('has nothing to keep on the first load', () => {
     expect(keepPreviousInProject<number>('p1')(undefined, undefined)).toBeUndefined();
+  });
+});
+
+describe('a chart moving to its next window', () => {
+  const HOUR_MS = 60 * 60 * 1000;
+  const END_MS = 1_800_000_000_000;
+  const HELD: FormattedMetricData = { series: [], timeRange: { start: 0, end: 0 } };
+  const windowEnding = (end: number, length = HOUR_MS) => ({
+    start: new Date(end - length),
+    end: new Date(end),
+  });
+  const nextWindow = windowEnding(END_MS + 30_000);
+  const realFetch = globalThis.fetch;
+
+  beforeEach(() => {
+    globalThis.fetch = (() => new Promise<Response>(() => {})) as typeof fetch;
+  });
+  afterEach(() => {
+    globalThis.fetch = realFetch;
+  });
+
+  /** What the chart draws once its options change, before the new result arrives. */
+  function drawnAfter(next: ReturnType<typeof prometheusChartQueryOptions>) {
+    const client = new QueryClient();
+    const first = prometheusChartQueryOptions('p1', 'up', windowEnding(END_MS));
+    client.setQueryData(first.queryKey, HELD);
+    const observer = new QueryObserver(client, first);
+    const unsubscribe = observer.subscribe(() => {});
+    observer.setOptions(next);
+    const { data } = observer.getCurrentResult();
+    unsubscribe();
+    return data;
+  }
+
+  test('keeps the line on screen when only the window moves', () => {
+    expect(drawnAfter(prometheusChartQueryOptions('p1', 'up', nextWindow))).toEqual(HELD);
+  });
+
+  test.each([
+    ['another query', prometheusChartQueryOptions('p1', 'down', nextWindow)],
+    ['another project', prometheusChartQueryOptions('p2', 'up', nextWindow)],
+    [
+      'another range',
+      prometheusChartQueryOptions('p1', 'up', windowEnding(END_MS, 24 * HOUR_MS)),
+    ],
+  ])('shows loading for %s', (_label, next) => {
+    expect(drawnAfter(next)).toBeUndefined();
+  });
+
+  test('keeps the line across a changed query when the caller asks', () => {
+    const next = prometheusChartQueryOptions('p1', 'down', nextWindow, { keepPrevious: true });
+
+    expect(drawnAfter(next)).toEqual(HELD);
   });
 });
