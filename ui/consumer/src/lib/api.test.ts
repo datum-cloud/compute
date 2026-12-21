@@ -131,6 +131,58 @@ describe('compute entitlement', () => {
 
     expect(hostInvalidated()).toBe(false);
   });
+
+  test.each([['compute'], ['compute.datumapis.com']])(
+    'answers Active without a request when the host already lists %s as active',
+    async (serviceId) => {
+      stubFetch(() => json({ status: { phase: 'Active' } }));
+      const client = hostQueryClient();
+      client.setQueryData(HOST_ACTIVE_ENTITLEMENTS_KEY, ['networking', serviceId]);
+
+      const entitlement = await client.fetchQuery(computeEntitlementQueryOptions(PROJECT_ID));
+
+      expect(entitlement).toEqual({ phase: 'Active' });
+      expect(fetchCalls).toEqual([]);
+    }
+  );
+
+  test.each([
+    ['has not loaded its list', undefined],
+    ['lists only other services', ['networking', 'networking.datumapis.com']],
+    ['caches something other than a list', { compute: true }],
+  ])('asks the API when the host %s', async (_case, hostData) => {
+    stubFetch(() => json({}, 404));
+    const client = hostQueryClient();
+    client.setQueryData(HOST_ACTIVE_ENTITLEMENTS_KEY, hostData);
+
+    const entitlement = await client.fetchQuery(computeEntitlementQueryOptions(PROJECT_ID));
+
+    expect(entitlement).toEqual({ phase: null });
+    expect(fetchCalls).toHaveLength(1);
+  });
+
+  test('asks the API when the host list is older than a minute', async () => {
+    stubFetch(() => json({}, 404));
+    const client = hostQueryClient();
+    client.setQueryData(HOST_ACTIVE_ENTITLEMENTS_KEY, ['compute'], {
+      updatedAt: Date.now() - 60_000 - 1,
+    });
+
+    await client.fetchQuery(computeEntitlementQueryOptions(PROJECT_ID));
+
+    expect(fetchCalls).toHaveLength(1);
+  });
+
+  test('asks the API when the host has marked its list out of date', async () => {
+    stubFetch(() => json({}, 404));
+    const client = hostQueryClient();
+    client.setQueryData(HOST_ACTIVE_ENTITLEMENTS_KEY, ['compute']);
+    await client.invalidateQueries({ queryKey: HOST_ACTIVE_ENTITLEMENTS_KEY });
+
+    await client.fetchQuery(computeEntitlementQueryOptions(PROJECT_ID));
+
+    expect(fetchCalls).toHaveLength(1);
+  });
 });
 
 describe('host caches after writes', () => {

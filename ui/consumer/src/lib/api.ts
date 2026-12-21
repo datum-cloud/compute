@@ -144,6 +144,10 @@ const SERVICE_ENTITLEMENTS_PATH = '/apis/services.miloapis.com/v1alpha1/servicee
 
 /** metadata.name of the compute ServiceEntitlement — one per project, named after the service. */
 const COMPUTE_SERVICE_NAME = 'compute';
+/** The service's `status.serviceName`. */
+const COMPUTE_CANONICAL_NAME = 'compute.datumapis.com';
+/** How old the host's list may be and still answer for us: the host's `staleTime` for it. */
+const HOST_ENTITLEMENTS_MAX_AGE_MS = 60_000;
 
 export type EntitlementPhase = 'PendingApproval' | 'Active' | 'Rejected';
 
@@ -188,11 +192,30 @@ function hostActiveEntitlementsKey(projectId: string | undefined): unknown[] {
   return ['service-entitlements', 'active', projectId];
 }
 
+/**
+ * The host caches the ids of the project's Active services, both the Service
+ * name and its canonical name. Anything else under the key, including nothing
+ * yet or a list that is old or marked out of date, means "don't know": the
+ * caller asks the API itself.
+ */
+function hostSaysComputeIsActive(client: QueryClient, projectId: string | undefined): boolean {
+  const state = client.getQueryState(hostActiveEntitlementsKey(projectId));
+  if (!state || state.isInvalidated) return false;
+  if (Date.now() - state.dataUpdatedAt > HOST_ENTITLEMENTS_MAX_AGE_MS) return false;
+  const ids = state.data;
+  return (
+    Array.isArray(ids) &&
+    ids.some((id) => id === COMPUTE_SERVICE_NAME || id === COMPUTE_CANONICAL_NAME)
+  );
+}
+
 export function computeEntitlementQueryOptions(projectId: string | undefined) {
   return queryOptions<ComputeEntitlement, ApiError>({
     queryKey: [PLUGIN_ID, 'compute-entitlement', projectId],
     enabled: !!projectId,
     queryFn: async ({ client, queryKey }) => {
+      // Saves a round trip before the first workload request.
+      if (hostSaysComputeIsActive(client, projectId)) return { phase: 'Active' };
       const previous = client.getQueryData<ComputeEntitlement>(queryKey);
       const next = await fetchComputeEntitlement(projectId as string);
       // Approval happens elsewhere, so the host's cached gate is still the
