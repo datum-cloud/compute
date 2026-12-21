@@ -210,16 +210,22 @@ export function keepPreviousInProject<T>(
     previousQuery?.queryKey[CHART_KEY_PROJECT_INDEX] === projectId ? keepPreviousData(previous) : undefined;
 }
 
+/** Chart windows move every 30 or 60 seconds; a longer jump isn't a refresh. */
+const MAX_WINDOW_STEP_MS = 2 * 60_000;
+
 /**
- * The last result while only the window has moved, as it does on each refresh:
- * same project, same query, same length. Another query or range still shows
- * loading, so a chart never draws one thing's data under another's axes.
+ * The last result while only the window has moved on, as it does on each
+ * refresh: same project, same query, same length, a little later. Another query,
+ * range or period shows loading, so a chart never draws one thing's data under
+ * another's axes, and a result from long ago doesn't come back as current.
  */
 function keepPreviousWhileWindowMoves<T>(
   projectId: string | undefined,
   query: string | undefined,
-  lengthMs: number
+  timeRange: PrometheusTimeRange
 ): (previous: T | undefined, previousQuery?: { queryKey: readonly unknown[] }) => T | undefined {
+  const endMs = timeRange.end.getTime();
+  const lengthMs = endMs - timeRange.start.getTime();
   return (previous, previousQuery) => {
     const key = previousQuery?.queryKey;
     const sameChart =
@@ -227,7 +233,9 @@ function keepPreviousWhileWindowMoves<T>(
       key[CHART_KEY_PROJECT_INDEX] === projectId &&
       key[CHART_KEY_QUERY_INDEX] === query &&
       Number(key[CHART_KEY_END_INDEX]) - Number(key[CHART_KEY_START_INDEX]) === lengthMs;
-    return sameChart ? keepPreviousData(previous) : undefined;
+    if (!sameChart) return undefined;
+    const movedMs = endMs - Number(key[CHART_KEY_END_INDEX]);
+    return movedMs > 0 && movedMs <= MAX_WINDOW_STEP_MS ? keepPreviousData(previous) : undefined;
   };
 }
 
@@ -263,11 +271,7 @@ export function prometheusChartQueryOptions(
     retry: shouldRetryMetrics,
     placeholderData: options?.keepPrevious
       ? keepPreviousInProject(projectId)
-      : keepPreviousWhileWindowMoves(
-          projectId,
-          query,
-          timeRange.end.getTime() - timeRange.start.getTime()
-        ),
+      : keepPreviousWhileWindowMoves(projectId, query, timeRange),
   });
 }
 

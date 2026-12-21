@@ -123,19 +123,30 @@ const CHART_KEY_QUERY_INDEX = 2;
 const CHART_KEY_START_INDEX = 3;
 const CHART_KEY_END_INDEX = 4;
 
+/** Chart windows move every 30 or 60 seconds; a longer jump isn't a refresh. */
+const MAX_WINDOW_STEP_MS = 2 * 60_000;
+
 /**
- * The last result while only the window has moved, as it does on each refresh:
- * same query, same length. Another query or range still shows loading, so a
- * chart never draws one thing's data under another's axes.
+ * The last result while only the window has moved on, as it does on each
+ * refresh: same query, same length, a little later. Another query, range or
+ * period shows loading, so a chart never draws one thing's data under another's
+ * axes, and a result from long ago doesn't come back as current.
  */
-function keepPreviousWhileWindowMoves<T>(query: string | undefined, lengthMs: number) {
+function keepPreviousWhileWindowMoves<T>(
+  query: string | undefined,
+  timeRange: PrometheusTimeRange
+) {
+  const endMs = timeRange.end.getTime();
+  const lengthMs = endMs - timeRange.start.getTime();
   return (previous: T | undefined, previousQuery?: { queryKey: readonly unknown[] }) => {
     const key = previousQuery?.queryKey;
     const sameChart =
       !!key &&
       key[CHART_KEY_QUERY_INDEX] === query &&
       Number(key[CHART_KEY_END_INDEX]) - Number(key[CHART_KEY_START_INDEX]) === lengthMs;
-    return sameChart ? keepPreviousData(previous) : undefined;
+    if (!sameChart) return undefined;
+    const movedMs = endMs - Number(key[CHART_KEY_END_INDEX]);
+    return movedMs > 0 && movedMs <= MAX_WINDOW_STEP_MS ? keepPreviousData(previous) : undefined;
   };
 }
 
@@ -171,10 +182,7 @@ export function prometheusChartQueryOptions(
       }
       return failureCount < 2;
     },
-    placeholderData: keepPreviousWhileWindowMoves(
-      query,
-      timeRange.end.getTime() - timeRange.start.getTime()
-    ),
+    placeholderData: keepPreviousWhileWindowMoves(query, timeRange),
   });
 }
 

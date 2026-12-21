@@ -282,6 +282,14 @@ describe('a chart moving to its next window', () => {
       'another range',
       prometheusChartQueryOptions('p1', 'up', windowEnding(END_MS, 24 * HOUR_MS)),
     ],
+    [
+      'an earlier window of the same length',
+      prometheusChartQueryOptions('p1', 'up', windowEnding(END_MS - 24 * HOUR_MS)),
+    ],
+    [
+      'a window far past the last result',
+      prometheusChartQueryOptions('p1', 'up', windowEnding(END_MS + 10 * 60_000)),
+    ],
   ])('shows loading for %s', (_label, next) => {
     expect(drawnAfter(next)).toBeUndefined();
   });
