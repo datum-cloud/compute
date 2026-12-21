@@ -22,7 +22,12 @@
 import { workloadSettling } from './workload-settling';
 import { toInstance, toInstanceList, toWorkload, toWorkloadList, INSTANCE_LABELS } from '../adapter';
 import { anyAlbProvisioning } from './alb-status';
-import { hostActiveEntitlementsKey, hostSaysServiceIsActive, hostWorkloadItems } from './host-cache';
+import {
+  hostActiveEntitlementsKey,
+  hostSaysServiceIsActive,
+  hostWorkloadItems,
+  isRecent,
+} from './host-cache';
 import type { RawInstance, RawInstanceList, RawWorkload, RawWorkloadList } from '../adapter';
 import type { Instance, InstanceCondition, Workload } from '../schema';
 import { useEffect } from 'react';
@@ -144,6 +149,20 @@ export function useWorkloads(
 ): UseQueryResult<Workload[], ApiError> {
   const client = useQueryClient();
   return useQuery(workloadsQueryOptions(projectId, enabled, client));
+}
+
+/** The item called `name` in any recent list cached under `listKey`, for a page to open with. */
+function fromCachedList<T extends { name: string }>(
+  client: QueryClient,
+  listKey: readonly unknown[],
+  name: string | undefined
+): T | undefined {
+  for (const { state } of client.getQueryCache().findAll({ queryKey: listKey })) {
+    if (!isRecent(state) || !Array.isArray(state.data)) continue;
+    const item = (state.data as T[]).find((candidate) => candidate.name === name);
+    if (item) return item;
+  }
+  return undefined;
 }
 
 // ── Compute service entitlement ─────────────────────────────────────────
@@ -544,20 +563,34 @@ export function useCreateDemoWorkload(
   return useMutation(createDemoWorkloadMutationOptions(projectId));
 }
 
-export function useWorkload(
+export function workloadQueryOptions(
   projectId: string | undefined,
-  name: string | undefined
-): UseQueryResult<Workload, ApiError> {
-  return useQuery({
+  name: string | undefined,
+  client?: QueryClient
+) {
+  return queryOptions<Workload, ApiError>({
     queryKey: [PLUGIN_ID, 'workload', projectId, name],
     enabled: !!projectId && !!name,
     queryFn: () => fetchWorkload(projectId as string, name as string),
+    placeholderData:
+      client &&
+      (() =>
+        fromCachedList<Workload>(client, [PLUGIN_ID, 'workloads', projectId], name) ??
+        hostWorkloads(client, projectId)?.find((workload) => workload.name === name)),
     ...POLLED_QUERY,
     // Fast while deploying, and while instances are still coming up after
     // the workload reports Available (a placement exists seconds before they serve).
     refetchInterval: (query) =>
       query.state.data && workloadSettling(query.state.data) ? DEPLOYING_REFETCH_INTERVAL_MS : REFETCH_INTERVAL_MS,
   });
+}
+
+export function useWorkload(
+  projectId: string | undefined,
+  name: string | undefined
+): UseQueryResult<Workload, ApiError> {
+  const client = useQueryClient();
+  return useQuery(workloadQueryOptions(projectId, name, client));
 }
 
 // ── Instances ────────────────────────────────────────────────────────────
@@ -619,16 +652,30 @@ export function useWorkloadInstances(
   });
 }
 
+export function instanceQueryOptions(
+  projectId: string | undefined,
+  instanceName: string | undefined,
+  client?: QueryClient
+) {
+  return queryOptions<Instance, ApiError>({
+    queryKey: [PLUGIN_ID, 'instance', projectId, instanceName],
+    enabled: !!projectId && !!instanceName,
+    queryFn: () => fetchInstance(projectId as string, instanceName as string),
+    placeholderData:
+      client &&
+      (() =>
+        fromCachedList<Instance>(client, [PLUGIN_ID, 'instances', projectId], instanceName) ??
+        fromCachedList<Instance>(client, [PLUGIN_ID, 'workload-instances', projectId], instanceName)),
+    ...POLLED_QUERY,
+  });
+}
+
 export function useInstance(
   projectId: string | undefined,
   instanceName: string | undefined
 ): UseQueryResult<Instance, ApiError> {
-  return useQuery({
-    queryKey: [PLUGIN_ID, 'instance', projectId, instanceName],
-    enabled: !!projectId && !!instanceName,
-    queryFn: () => fetchInstance(projectId as string, instanceName as string),
-    ...POLLED_QUERY,
-  });
+  const client = useQueryClient();
+  return useQuery(instanceQueryOptions(projectId, instanceName, client));
 }
 
 // ── Workload deployments ─────────────────────────────────────────────────

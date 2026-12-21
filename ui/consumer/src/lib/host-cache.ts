@@ -4,10 +4,15 @@
  * reader treats anything unexpected as "don't know" and leaves the plugin to
  * ask for itself. The same goes for a value that is old or marked out of date.
  */
-import type { QueryClient } from '@tanstack/react-query';
+import type { QueryClient, QueryState } from '@tanstack/react-query';
 
-/** How old a cached value may be and still answer for the plugin. */
-const HOST_DATA_MAX_AGE_MS = 60_000;
+/** How old a cached value may be and still be used in place of a new read. */
+const BORROWED_DATA_MAX_AGE_MS = 60_000;
+
+/** Read within the last minute and not marked out of date since. */
+export function isRecent(state: QueryState): boolean {
+  return !state.isInvalidated && Date.now() - state.dataUpdatedAt <= BORROWED_DATA_MAX_AGE_MS;
+}
 
 /** cloud-portal's `serviceEntitlementKeys.active`: ids of the project's Active services. */
 export function hostActiveEntitlementsKey(projectId: string | undefined): unknown[] {
@@ -17,8 +22,7 @@ export function hostActiveEntitlementsKey(projectId: string | undefined): unknow
 /** The list under `queryKey`, unless it is missing, old, out of date or not a list. */
 function freshHostList(client: QueryClient, queryKey: unknown[]): unknown[] | undefined {
   const state = client.getQueryState(queryKey);
-  if (!state || state.isInvalidated) return undefined;
-  if (Date.now() - state.dataUpdatedAt > HOST_DATA_MAX_AGE_MS) return undefined;
+  if (!state || !isRecent(state)) return undefined;
   return Array.isArray(state.data) ? state.data : undefined;
 }
 

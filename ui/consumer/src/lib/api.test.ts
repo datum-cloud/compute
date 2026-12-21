@@ -5,6 +5,8 @@ import {
   computeEntitlementQueryOptions,
   createDemoWorkloadMutationOptions,
   deleteWorkloadMutationOptions,
+  instanceQueryOptions,
+  workloadQueryOptions,
   PLUGIN_ID,
   workloadsQueryOptions,
   type ComputeEntitlement,
@@ -346,5 +348,77 @@ describe('workloadServicePayload', () => {
   test('is undefined with no named TCP port', () => {
     expect(workloadServicePayload(workload([]))).toBeUndefined();
     expect(servicePortName('--')).toBeUndefined();
+  });
+});
+
+describe('a detail page opened from a list', () => {
+  const WORKLOADS_KEY = [PLUGIN_ID, 'workloads', PROJECT_ID];
+  const INSTANCES_KEY = [PLUGIN_ID, 'instances', PROJECT_ID];
+  const WORKLOAD_INSTANCES_KEY = [PLUGIN_ID, 'workload-instances', PROJECT_ID, 'web'];
+
+  beforeEach(() => {
+    globalThis.fetch = (() => new Promise<Response>(() => {})) as typeof fetch;
+  });
+
+  function workloadShown(client: QueryClient) {
+    const observer = new QueryObserver(client, workloadQueryOptions(PROJECT_ID, 'web', client));
+    const unsubscribe = observer.subscribe(() => {});
+    const { data } = observer.getCurrentResult();
+    unsubscribe();
+    return data;
+  }
+
+  function instanceShown(client: QueryClient) {
+    const observer = new QueryObserver(client, instanceQueryOptions(PROJECT_ID, 'web-0', client));
+    const unsubscribe = observer.subscribe(() => {});
+    const { data } = observer.getCurrentResult();
+    unsubscribe();
+    return data;
+  }
+
+  test("shows the workload from the plugin's list while its own read is out", () => {
+    const client = hostQueryClient();
+    client.setQueryData(WORKLOADS_KEY, [{ name: 'api' }, { name: 'web' }]);
+
+    expect(workloadShown(client)?.name).toBe('web');
+  });
+
+  test("shows it from the portal's list when the plugin has none", () => {
+    const client = hostQueryClient();
+    client.setQueryData(['compute-workloads', 'list', PROJECT_ID], [{ metadata: { name: 'web' } }]);
+
+    expect(workloadShown(client)?.name).toBe('web');
+  });
+
+  test('waits when no list names the workload', () => {
+    const client = hostQueryClient();
+    client.setQueryData(WORKLOADS_KEY, [{ name: 'api' }]);
+
+    expect(workloadShown(client)).toBeUndefined();
+  });
+
+  test('waits when the list is older than a minute', () => {
+    const client = hostQueryClient();
+    client.setQueryData(WORKLOADS_KEY, [{ name: 'web' }], { updatedAt: Date.now() - 61_000 });
+
+    expect(workloadShown(client)).toBeUndefined();
+  });
+
+  test('waits when the list was marked out of date', async () => {
+    const client = hostQueryClient();
+    client.setQueryData(WORKLOADS_KEY, [{ name: 'web' }]);
+    await client.invalidateQueries({ queryKey: WORKLOADS_KEY });
+
+    expect(workloadShown(client)).toBeUndefined();
+  });
+
+  test.each([
+    ['the project', INSTANCES_KEY],
+    ["the workload's", WORKLOAD_INSTANCES_KEY],
+  ])('shows the instance from %s instance list', (_label, key) => {
+    const client = hostQueryClient();
+    client.setQueryData(key, [{ name: 'web-0' }]);
+
+    expect(instanceShown(client)?.name).toBe('web-0');
   });
 });
