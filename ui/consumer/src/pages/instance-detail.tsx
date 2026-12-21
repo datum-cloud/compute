@@ -17,13 +17,14 @@ import { instancePageView } from '../lib/instance-page-view';
 import { useShellAvailable } from '../lib/use-shell-available';
 import { formatLocationName, formatLocationTooltip, useLocationIndex } from '../lib/locations';
 import type { InstanceOutletContext } from './instance-outlet-context';
-import InstanceLogs from './instance-logs';
-import InstanceMetrics from './instance-metrics';
 import InstanceOverview from './instance-overview';
 import { lazy, Suspense } from 'react';
 import { Outlet, Route, Routes, useLocation, useParams } from 'react-router';
 
 const InstanceShellPage = lazy(() => import('./instance-shell'));
+// The logs explorer and the charts are large; load each with its tab.
+const InstanceLogs = lazy(() => import('./instance-logs'));
+const InstanceMetrics = lazy(() => import('./instance-metrics'));
 // The activity explorer is sizeable; load it only when the tab is opened.
 const InstanceActivity = lazy(() => import('./instance-activity'));
 
@@ -157,8 +158,22 @@ export default function InstanceDetail({ currentUser }: HostPageProps) {
             />
           }>
           <Route index element={<InstanceOverview />} />
-          <Route path="logs" element={<InstanceLogs />} />
-          <Route path="metrics" element={<InstanceMetrics />} />
+          <Route
+            path="logs"
+            element={
+              <Suspense fallback={<InstanceLogsSkeleton />}>
+                <InstanceLogs />
+              </Suspense>
+            }
+          />
+          <Route
+            path="metrics"
+            element={
+              <Suspense fallback={<InstanceMetricsSkeleton />}>
+                <InstanceMetrics />
+              </Suspense>
+            }
+          />
           <Route
             path="activity"
             element={

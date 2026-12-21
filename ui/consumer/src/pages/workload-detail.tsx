@@ -50,7 +50,6 @@ import { Card, CardHeader, CardTitle } from "@datum-cloud/datum-ui/card";
 import { identityValues, useProjectResourceIdentity } from "../lib/metrics-queries";
 import type { WorkloadOutletContext } from "./workload-outlet-context";
 import { useWorkloadOutlet } from "./workload-outlet-context";
-import WorkloadLogs from "./workload-logs";
 import type { Instance, Workload } from "../schema";
 import { Icon } from "@datum-cloud/datum-ui/icons";
 import { SettingsIcon } from "lucide-react";
@@ -69,6 +68,8 @@ import {
 const WorkloadActivity = lazy(() => import("./workload-activity"));
 // The topology canvas is the plugin's largest component; load it with its tab.
 const WorkloadTopology = lazy(() => import("./workload-topology"));
+// The logs explorer is large; load it with its tab.
+const WorkloadLogs = lazy(() => import("./workload-logs"));
 // The metrics charts bring the chart library with them.
 const WorkloadMetrics = lazy(() => import("./workload-metrics"));
 
@@ -529,7 +530,14 @@ export default function WorkloadDetail({ currentUser }: HostPageProps) {
               </Suspense>
             }
           />
-          <Route path="logs" element={<WorkloadLogs />} />
+          <Route
+            path="logs"
+            element={
+              <Suspense fallback={<InstanceLogsSkeleton />}>
+                <WorkloadLogs />
+              </Suspense>
+            }
+          />
           <Route
             path="activity"
             element={

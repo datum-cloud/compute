@@ -4,8 +4,6 @@
  */
 import { CommandBlock } from '../components/cli-section';
 import { DetailList, StatusBadge } from '../components/detail-list';
-import { RecentInstanceLogs } from '../components/instance-logs';
-import { MetricAreaChart } from '../components/metric-area-chart';
 import { useInstanceOutlet } from './instance-outlet-context';
 import { splitSlashValue } from '../lib/format';
 import {
@@ -33,6 +31,7 @@ import {
 import { Button } from '@datum-cloud/datum-ui/button';
 import { useCopyToClipboard } from '@datum-cloud/datum-ui/hooks';
 import { Icon } from '@datum-cloud/datum-ui/icons';
+import { Skeleton } from '@datum-cloud/datum-ui/skeleton';
 import { cn } from '@datum-cloud/datum-ui/utils';
 import { RELATIVE_TIME_TICK_MS, useNow } from '../lib/use-now';
 import { formatDistanceToNowStrict } from 'date-fns';
@@ -45,8 +44,17 @@ import {
   SquareLibraryIcon,
   SquareTerminalIcon,
 } from 'lucide-react';
-import { useMemo, type ReactNode } from 'react';
+import { lazy, Suspense, useMemo, type ReactNode } from 'react';
 import { Link } from 'react-router';
+
+// This is the page an instance opens on: its cards draw at once, and the chart
+// and logs libraries follow.
+const MetricAreaChart = lazy(() =>
+  import('../components/metric-area-chart').then((m) => ({ default: m.MetricAreaChart }))
+);
+const RecentInstanceLogs = lazy(() =>
+  import('../components/instance-logs').then((m) => ({ default: m.RecentInstanceLogs }))
+);
 
 /** Rows that hold a `CopyValue` reveal its button on hover. */
 const COPY_ROW = 'group/row';
@@ -342,21 +350,23 @@ function UsageChart({
           </span>
         </span>
       </div>
-      <MetricAreaChart
-        projectId={projectId}
-        title={title}
-        query={query}
-        timeRange={timeRange}
-        format={allocated ? 'percent' : format}
-        seriesDivisor={divisor}
-        rawFormat={rawFormat}
-        color={color}
-        enabled={enabled}
-        pending={pending}
-        denied={denied}
-        embedded
-        height={120}
-      />
+      <Suspense fallback={<div style={{ height: 120 }} aria-hidden />}>
+        <MetricAreaChart
+          projectId={projectId}
+          title={title}
+          query={query}
+          timeRange={timeRange}
+          format={allocated ? 'percent' : format}
+          seriesDivisor={divisor}
+          rawFormat={rawFormat}
+          color={color}
+          enabled={enabled}
+          pending={pending}
+          denied={denied}
+          embedded
+          height={120}
+        />
+      </Suspense>
     </div>
   );
 }
@@ -490,15 +500,17 @@ export default function InstanceOverview() {
           the card usable when it stacks on narrow screens.
         */}
         <div style={{ display: 'flex', flexDirection: 'column', height: 0, minHeight: 'max(100%, 20rem)' }}>
-          <RecentInstanceLogs
-            className="flex-1"
-            logsHref={logsHref}
-            projectId={projectId}
-            proxyId={proxyId}
-            albHostname={albHostname}
-            instanceName={instance.name}
-            upstreamIPs={instance.internalIPs}
-          />
+          <Suspense fallback={<Skeleton className="flex-1 rounded-lg" />}>
+            <RecentInstanceLogs
+              className="flex-1"
+              logsHref={logsHref}
+              projectId={projectId}
+              proxyId={proxyId}
+              albHostname={albHostname}
+              instanceName={instance.name}
+              upstreamIPs={instance.internalIPs}
+            />
+          </Suspense>
         </div>
       </div>
 
