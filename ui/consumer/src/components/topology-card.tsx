@@ -2,7 +2,7 @@
  * Workload overview topology card: ALBs, the workload, and its instances in a
  * static PlanetScale-style diagram, with live metrics in each node.
  */
-import { formatKpiValue } from './metric-area-chart';
+import { formatKpiValue } from '../lib/chart-format';
 import {
   TopologyCanvas,
   TopologyRow,

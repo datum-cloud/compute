@@ -3,7 +3,8 @@
  * traffic when the workload is published on a URL. Charts query the project's
  * queryapi through the portal's control-plane proxy (see lib/prometheus.ts).
  */
-import { MetricAreaChart, formatCardValue } from '../components/metric-area-chart';
+import { MetricAreaChart } from '../components/metric-area-chart';
+import { formatCardValue } from '../lib/chart-format';
 import { MetricsKpiCell, MetricsKpiRow } from '../components/metrics-kpis';
 import { MetricsTimeRangeToolbar } from '../components/metrics-toolbar';
 import { useInstanceOutlet } from './instance-outlet-context';

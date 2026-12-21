@@ -5,7 +5,8 @@
  * few replicas until specific instances are picked.
  */
 import { InstanceFilters } from '../components/instance-filters';
-import { MetricAreaChart, formatCardValue } from '../components/metric-area-chart';
+import { MetricAreaChart } from '../components/metric-area-chart';
+import { formatCardValue } from '../lib/chart-format';
 import { MetricsKpiCell, MetricsKpiRow } from '../components/metrics-kpis';
 import { MetricsTimeRangeToolbar } from '../components/metrics-toolbar';
 import { useWorkloadOutlet } from './workload-outlet-context';

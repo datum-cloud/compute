@@ -10,7 +10,7 @@
  */
 import { MetricSparkline } from './metric-sparkline';
 import { useOverviewRange } from './overview-range';
-import { formatKpiValue } from './metric-area-chart';
+import { formatKpiValue } from '../lib/chart-format';
 import {
   albRpsQuery,
   workloadCpuSumQuery,

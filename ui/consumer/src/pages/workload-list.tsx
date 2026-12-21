@@ -7,7 +7,7 @@
  * the same sum across instances) as the workload Metrics tab.
  */
 import { CliBanner, SectionCard } from "../components/cli-section";
-import { formatKpiValue } from "../components/metric-area-chart";
+import { formatKpiValue } from "../lib/chart-format";
 import { CpuMemorySparks } from "../components/metric-sparkline";
 import { QuietNotice } from "../components/surface/quiet-notice";
 import { StatStrip } from "../components/stat-strip";

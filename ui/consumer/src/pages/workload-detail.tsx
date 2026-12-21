@@ -49,7 +49,6 @@ import { identityValues, useProjectResourceIdentity } from "../lib/metrics-queri
 import type { WorkloadOutletContext } from "./workload-outlet-context";
 import { useWorkloadOutlet } from "./workload-outlet-context";
 import WorkloadLogs from "./workload-logs";
-import WorkloadMetrics from "./workload-metrics";
 import type { Instance, Workload } from "../schema";
 import { Icon } from "@datum-cloud/datum-ui/icons";
 import { SettingsIcon } from "lucide-react";
@@ -68,6 +67,8 @@ import {
 const WorkloadActivity = lazy(() => import("./workload-activity"));
 // The topology canvas is the plugin's largest component; load it with its tab.
 const WorkloadTopology = lazy(() => import("./workload-topology"));
+// The metrics charts bring the chart library with them.
+const WorkloadMetrics = lazy(() => import("./workload-metrics"));
 
 const DETAIL_DATE_FORMAT: Intl.DateTimeFormatOptions = {
   day: "2-digit",
@@ -513,7 +514,14 @@ export default function WorkloadDetail({ currentUser }: HostPageProps) {
               </Suspense>
             }
           />
-          <Route path="metrics" element={<WorkloadMetrics />} />
+          <Route
+            path="metrics"
+            element={
+              <Suspense fallback={<WorkloadMetricsSkeleton />}>
+                <WorkloadMetrics />
+              </Suspense>
+            }
+          />
           <Route path="logs" element={<WorkloadLogs />} />
           <Route
             path="activity"
