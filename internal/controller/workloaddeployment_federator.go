@@ -27,6 +27,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/log"
 	mcbuilder "sigs.k8s.io/multicluster-runtime/pkg/builder"
 	mccontext "sigs.k8s.io/multicluster-runtime/pkg/context"
+	mccontroller "sigs.k8s.io/multicluster-runtime/pkg/controller"
 	mchandler "sigs.k8s.io/multicluster-runtime/pkg/handler"
 	mcmanager "sigs.k8s.io/multicluster-runtime/pkg/manager"
 	"sigs.k8s.io/multicluster-runtime/pkg/multicluster"
@@ -973,7 +974,11 @@ func (r *WorkloadDeploymentFederator) SetupWithManager(mgr mcmanager.Manager) er
 
 	b := mcbuilder.ControllerManagedBy(mgr).
 		For(&computev1alpha.WorkloadDeployment{}, mcbuilder.WithEngageWithLocalCluster(false)).
-		Named("workload-deployment-federator")
+		Named("workload-deployment-federator").
+		// One worker, set here so a manager-wide default cannot raise it.
+		// Finalizing deletes a location's PropagationPolicy once no other
+		// deployment uses it, and a second worker could add one in between.
+		WithOptions(mccontroller.Options{MaxConcurrentReconciles: 1})
 
 	// Watch the downstream Karmada WorkloadDeployment whose status we mirror.
 	// FederationCluster is a watchable handle for the federation control plane;
