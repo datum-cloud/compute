@@ -31,5 +31,8 @@ jobs:
           go mod tidy
           make test
 
+      - name: Controller race detector
+        run: make test-race
+
       - name: Console session client tests
         run: make test-console
