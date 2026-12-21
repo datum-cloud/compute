@@ -1,0 +1,65 @@
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMRule
+metadata:
+  labels:
+    alert-group: compute
+    app.kubernetes.io/name: compute
+    app.kubernetes.io/component: controllers
+    app.kubernetes.io/managed-by: kustomize
+  name: compute-federation-alerts
+spec:
+  groups:
+    # Requests compute-manager sends to the federation hub. The management plane
+    # reaches it in-cluster and cells reach it over its public name, and both
+    # hosts start with "karmada". Every cell shares the one hub, so after a mass
+    # restart they can all reach their own request limit at once.
+    - name: compute-controllers.federation-requests
+      rules:
+        # The client retries a rejected request, so a short burst sorts itself
+        # out. Six a minute for ten minutes means the hub is still turning the
+        # cluster away.
+        - alert: ComputeFederationRequestsRejected
+          expr: |
+            sum by (cluster) (
+              rate(rest_client_requests_total{job="compute-metrics", host=~"karmada.*", code="429"}[5m])
+            ) > 0.1
+          for: 10m
+          labels:
+            severity: warning
+            service: compute
+            namespace: compute-system
+            team: build
+          annotations:
+            summary: The federation hub is rejecting compute requests from {{ $labels.cluster }}
+            description: |
+              The federation hub has answered compute in cluster "{{ $labels.cluster }}"
+              with 429 Too Many Requests {{ $value | humanize }} times a second for
+              10 minutes. Status sync from that cluster is being delayed.
+            runbook_url: https://github.com/datum-cloud/compute/blob/main/docs/runbooks/compute-federation-requests.md
+        # The duration includes time spent waiting on compute's own request
+        # limit, so the runbook separates the two before anyone raises a limit.
+        # The rate guard keeps one slow request on a quiet cell from paging.
+        - alert: ComputeFederationRequestsSlow
+          expr: |
+            histogram_quantile(0.99,
+              sum by (cluster, le) (
+                rate(rest_client_request_duration_seconds_bucket{job="compute-metrics", host=~"karmada.*"}[5m])
+              )
+            ) > 2
+            and on (cluster)
+            sum by (cluster) (
+              rate(rest_client_request_duration_seconds_count{job="compute-metrics", host=~"karmada.*"}[5m])
+            ) > 0.1
+          for: 10m
+          labels:
+            severity: warning
+            service: compute
+            namespace: compute-system
+            team: build
+          annotations:
+            summary: Compute requests to the federation hub from {{ $labels.cluster }} are slow (p99)
+            description: |
+              The slowest 1% of compute's requests to the federation hub from
+              cluster "{{ $labels.cluster }}" have taken {{ $value | humanizeDuration }}
+              or more for 10 minutes. Status sync from that cluster is being delayed.
+            runbook_url: https://github.com/datum-cloud/compute/blob/main/docs/runbooks/compute-federation-requests.md
