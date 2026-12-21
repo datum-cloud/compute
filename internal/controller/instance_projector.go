@@ -16,6 +16,7 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/cluster"
+	ctrlcontroller "sigs.k8s.io/controller-runtime/pkg/controller"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/log"
@@ -295,6 +296,7 @@ func (r *InstanceProjector) deleteProjection(ctx context.Context, key types.Name
 // FederationClient and MCManager must be set before calling this method.
 func (r *InstanceProjector) SetupWithManager(mgr manager.Manager, federationCluster cluster.Cluster) error {
 	return ctrl.NewControllerManagedBy(mgr).
+		WithOptions(ctrlcontroller.Options{MaxConcurrentReconciles: objectConcurrentReconciles}).
 		Named("instance-projector").
 		WatchesRawSource(source.Kind(
 			federationCluster.GetCache(),
