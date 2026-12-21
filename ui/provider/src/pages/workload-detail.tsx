@@ -34,7 +34,6 @@ import { SectionCard, TitleCount } from '../components/section-card';
 import { SparklineStatCard } from '../components/sparkline-stat-card';
 import { ErrorOrRestrictedState, LoadingSkeleton } from '../components/states';
 import { TabStrip, useTabParam } from '../components/tab-strip';
-import { WorkloadLogsExplorer } from '../components/workload-logs';
 import { WorkloadMetrics } from '../components/workload-metrics';
 import {
   usePublishedUrl,
@@ -92,6 +91,9 @@ import { lazy, Suspense, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router';
 
 // datum-ui's Activity and Logs explorers are large; load them with their tab.
+const WorkloadLogsExplorer = lazy(() =>
+  import('../components/workload-logs').then((m) => ({ default: m.WorkloadLogsExplorer }))
+);
 const ResourceActivity = lazy(() =>
   import('../components/resource-history').then((m) => ({ default: m.ResourceActivity }))
 );
