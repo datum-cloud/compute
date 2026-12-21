@@ -120,6 +120,28 @@ func managedResourceGVKs(s *runtime.Scheme, objs ...client.Object) ([]schema.Gro
 	return gvks, nil
 }
 
+// Cells are many and all share the hub, so each gets less than the one elected
+// management process.
+const (
+	managementFederationQPS, managementFederationBurst = 50, 100
+	cellFederationQPS, cellFederationBurst             = 20, 40
+)
+
+// federationRequestLimit fills in the role's default for whatever is left at 0.
+func federationRequestLimit(qps float64, burst int, management bool) (float64, int) {
+	defaultQPS, defaultBurst := float64(cellFederationQPS), cellFederationBurst
+	if management {
+		defaultQPS, defaultBurst = managementFederationQPS, managementFederationBurst
+	}
+	if qps == 0 {
+		qps = defaultQPS
+	}
+	if burst == 0 {
+		burst = defaultBurst
+	}
+	return qps, burst
+}
+
 // loadFederationRestConfig reads the federation kubeconfig. A kubeconfig has no
 // field for a request limit, and without one client-go allows 5 a second.
 func loadFederationRestConfig(path, contextName string, qps float64, burst int) (*rest.Config, error) {
@@ -161,10 +183,11 @@ func main() {
 			"When omitted, federation features are disabled.")
 	flag.StringVar(&federationContext, "federation-context", "",
 		"Context to use from the federation kubeconfig. When omitted, the current context is used.")
-	flag.Float64Var(&federationQPS, "federation-kube-api-qps", 50,
-		"Requests per second this process may send the federation control plane, for each resource type.")
-	flag.IntVar(&federationBurst, "federation-kube-api-burst", 100,
-		"Requests above --federation-kube-api-qps allowed in a short burst.")
+	flag.Float64Var(&federationQPS, "federation-kube-api-qps", 0,
+		"Requests per second this process may send the federation control plane, for each resource type. "+
+			"0 means 50 with management controllers and 20 without.")
+	flag.IntVar(&federationBurst, "federation-kube-api-burst", 0,
+		"Short burst allowed above --federation-kube-api-qps. 0 means 100 with management controllers and 40 without.")
 	flag.BoolVar(&enableManagementControllers, "enable-management-controllers", false,
 		"Enable management-plane controllers (WorkloadDeploymentFederator, InstanceProjector).")
 	flag.BoolVar(&enableCellControllers, "enable-cell-controllers", false,
@@ -228,8 +251,8 @@ func main() {
 
 	if federationKubeconfig != "" {
 		var err error
-		federationRestConfig, err = loadFederationRestConfig(
-			federationKubeconfig, federationContext, federationQPS, federationBurst)
+		qps, burst := federationRequestLimit(federationQPS, federationBurst, enableManagementControllers)
+		federationRestConfig, err = loadFederationRestConfig(federationKubeconfig, federationContext, qps, burst)
 		if err != nil {
 			setupLog.Error(err, "unable to load federation kubeconfig", "path", federationKubeconfig)
 			os.Exit(1)

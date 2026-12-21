@@ -213,3 +213,27 @@ users:
 	assert.InDelta(t, 50, cfg.QPS, 0.001)
 	assert.Equal(t, 100, cfg.Burst)
 }
+
+// Cells are many and share one hub, so each asks for less than the single
+// elected management process does.
+func TestFederationRequestLimitDependsOnTheRole(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		qps        float64
+		burst      int
+		management bool
+		wantQPS    float64
+		wantBurst  int
+	}{
+		{name: "management", management: true, wantQPS: 50, wantBurst: 100},
+		{name: "cell", wantQPS: 20, wantBurst: 40},
+		{name: "explicit", qps: 7, burst: 9, management: true, wantQPS: 7, wantBurst: 9},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			qps, burst := federationRequestLimit(tc.qps, tc.burst, tc.management)
+
+			assert.InDelta(t, tc.wantQPS, qps, 0.001)
+			assert.Equal(t, tc.wantBurst, burst)
+		})
+	}
+}
