@@ -2,6 +2,7 @@
  * ALB-style metrics time window: `now-1h` presets or an absolute
  * `<unix>_<unix>` range, stored on the `timeRange` search param.
  */
+import { everyWhileVisible } from './every-while-visible';
 import { subDays, subHours, subMinutes } from 'date-fns';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router';
@@ -127,8 +128,7 @@ export function useMetricsTimeRange() {
   useEffect(() => {
     if (!isPreset) return;
     setNow(tickNow());
-    const timer = window.setInterval(() => setNow(tickNow()), TICK_MS);
-    return () => window.clearInterval(timer);
+    return everyWhileVisible(() => setNow(tickNow()), TICK_MS);
   }, [isPreset]);
 
   const parsed = useMemo(() => parseMetricsRange(raw, now), [raw, now]);
