@@ -1080,16 +1080,25 @@ export interface WorkloadRelatedResources {
   /** NetworkService name → every HTTPProxy that backends to it, so a service
    * still used by an ALB the user keeps is not deleted out from under it. */
   serviceProxies: Record<string, string[]>;
+  /** What the user may delete of the above; read here so the dialog waits for it. */
+  permissions: RelatedDeletePermissions;
+}
+
+export interface RelatedDeletePermissions {
+  canDeleteAlb: boolean;
+  canDeleteNetworkService: boolean;
+  canDeleteNetwork: boolean;
 }
 
 async function fetchWorkloadRelatedResources(
   projectId: string,
   workload: Workload
 ): Promise<WorkloadRelatedResources> {
-  const [services, proxies, workloads] = await Promise.all([
+  const [services, proxies, workloads, permissions] = await Promise.all([
     listOrUnavailable<RawNetworkService>(projectId, NETWORKSERVICES_PATH),
     listOrUnavailable<RawHttpProxy>(projectId, HTTPPROXIES_PATH),
     fetchWorkloads(projectId),
+    fetchRelatedDeletePermissions(projectId),
   ]);
 
   const networks = workload.networks.map((name) => ({
@@ -1100,7 +1109,7 @@ async function fetchWorkloadRelatedResources(
   }));
 
   if (services === null || proxies === null) {
-    return { albs: [], networks, serviceProxies: {} };
+    return { albs: [], networks, serviceProxies: {}, permissions };
   }
 
   const { serviceNamesByWorkload, proxiesByWorkload } = indexWorkloadProxies(services, proxies);
@@ -1127,19 +1136,26 @@ async function fetchWorkloadRelatedResources(
     });
   }
 
-  return { albs, networks, serviceProxies };
+  return { albs, networks, serviceProxies, permissions };
+}
+
+export function workloadRelatedQueryOptions(
+  projectId: string | undefined,
+  workload: Workload | undefined
+) {
+  return queryOptions<WorkloadRelatedResources, ApiError>({
+    queryKey: [PLUGIN_ID, 'workload-related', projectId, workload?.name],
+    enabled: !!projectId && !!workload,
+    queryFn: () => fetchWorkloadRelatedResources(projectId as string, workload as Workload),
+    retry: false,
+  });
 }
 
 export function useWorkloadRelatedResources(
   projectId: string | undefined,
   workload: Workload | undefined
 ): UseQueryResult<WorkloadRelatedResources, ApiError> {
-  return useQuery({
-    queryKey: [PLUGIN_ID, 'workload-related', projectId, workload?.name],
-    enabled: !!projectId && !!workload,
-    queryFn: () => fetchWorkloadRelatedResources(projectId as string, workload as Workload),
-    retry: false,
-  });
+  return useQuery(workloadRelatedQueryOptions(projectId, workload));
 }
 
 // ── Delete permissions ───────────────────────────────────────────────────
@@ -1173,43 +1189,34 @@ export async function canPerform(
   return !!body.status?.allowed && !body.status?.denied;
 }
 
-export interface DeletePermissions {
-  canDeleteWorkload: boolean;
-  canDeleteAlb: boolean;
-  canDeleteNetworkService: boolean;
-  canDeleteNetwork: boolean;
+async function fetchRelatedDeletePermissions(
+  projectId: string
+): Promise<RelatedDeletePermissions> {
+  const [canDeleteAlb, canDeleteNetworkService, canDeleteNetwork] = await Promise.all([
+    canPerform(projectId, 'networking.datumapis.com', 'httpproxies', 'delete'),
+    canPerform(projectId, 'networking.datumapis.com', 'networkservices', 'delete'),
+    canPerform(projectId, 'networking.datumapis.com', 'networks', 'delete'),
+  ]);
+  return { canDeleteAlb, canDeleteNetworkService, canDeleteNetwork };
 }
 
-const NO_DELETE_PERMISSIONS: DeletePermissions = {
-  canDeleteWorkload: false,
-  canDeleteAlb: false,
-  canDeleteNetworkService: false,
-  canDeleteNetwork: false,
-};
-
-async function fetchDeletePermissions(projectId: string): Promise<DeletePermissions> {
-  const [canDeleteWorkload, canDeleteAlb, canDeleteNetworkService, canDeleteNetwork] =
-    await Promise.all([
-      canPerform(projectId, 'compute.datumapis.com', 'workloads', 'delete'),
-      canPerform(projectId, 'networking.datumapis.com', 'httpproxies', 'delete'),
-      canPerform(projectId, 'networking.datumapis.com', 'networkservices', 'delete'),
-      canPerform(projectId, 'networking.datumapis.com', 'networks', 'delete'),
-    ]);
-  return { canDeleteWorkload, canDeleteAlb, canDeleteNetworkService, canDeleteNetwork };
-}
-
-export function useDeletePermissions(
-  projectId: string | undefined
-): DeletePermissions & { isLoading: boolean } {
-  const query = useQuery({
+export function canDeleteWorkloadQueryOptions(projectId: string | undefined) {
+  return queryOptions({
     queryKey: [PLUGIN_ID, 'permissions', projectId],
     enabled: !!projectId,
-    queryFn: () => fetchDeletePermissions(projectId as string),
+    queryFn: () => canPerform(projectId as string, 'compute.datumapis.com', 'workloads', 'delete'),
     staleTime: PERMISSION_STALE_MS,
     retry: false,
   });
+}
+
+export function useCanDeleteWorkload(projectId: string | undefined): {
+  canDeleteWorkload: boolean;
+  isLoading: boolean;
+} {
+  const query = useQuery(canDeleteWorkloadQueryOptions(projectId));
   // Pending (including disabled) reads as loading so nothing flashes in and out.
-  return { ...(query.data ?? NO_DELETE_PERMISSIONS), isLoading: query.isPending };
+  return { canDeleteWorkload: query.data ?? false, isLoading: query.isPending };
 }
 
 // ── Load balancer backend ────────────────────────────────────────────────

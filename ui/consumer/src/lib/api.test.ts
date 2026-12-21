@@ -2,7 +2,9 @@ import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { focusManager, MutationObserver, QueryClient, QueryObserver } from '@tanstack/react-query';
 import {
   albRoutes,
+  canDeleteWorkloadQueryOptions,
   computeEntitlementQueryOptions,
+  workloadRelatedQueryOptions,
   createDemoWorkloadMutationOptions,
   deleteWorkloadMutationOptions,
   instanceQueryOptions,
@@ -235,7 +237,12 @@ describe('host caches after writes', () => {
       workloadName: 'web',
       albs: [],
       networks: [],
-      related: { albs: [], networks: [], serviceProxies: {} },
+      related: {
+        albs: [],
+        networks: [],
+        serviceProxies: {},
+        permissions: { canDeleteAlb: false, canDeleteNetworkService: false, canDeleteNetwork: false },
+      },
       canDeleteNetworkService: false,
     };
 
@@ -456,5 +463,44 @@ describe('a poll that finds nothing new', () => {
     expect(after[0]).toBe(before[0]);
     expect(after[1]).not.toBe(before[1]);
     expect(after[1].readyReplicas).toBe(2);
+  });
+});
+
+describe('delete permissions', () => {
+  /** Answers every review "allowed" and records which resources were asked about. */
+  function stubReviews(allowed: (resource: string) => boolean = () => true): string[] {
+    const asked: string[] = [];
+    stubFetch((url, init) => {
+      if (!url.endsWith('selfsubjectaccessreviews')) return json({ items: [] });
+      const { resource } = JSON.parse(String(init?.body)).spec.resourceAttributes;
+      asked.push(resource);
+      return json({ status: { allowed: allowed(resource) } });
+    });
+    return asked;
+  }
+
+  test('asks only about the workload before the dialog opens', async () => {
+    const asked = stubReviews();
+
+    await expect(
+      hostQueryClient().fetchQuery(canDeleteWorkloadQueryOptions(PROJECT_ID))
+    ).resolves.toBe(true);
+    expect(asked).toEqual(['workloads']);
+  });
+
+  test('brings the rest with the related resources the dialog waits for', async () => {
+    const asked = stubReviews((resource) => resource !== 'networks');
+    const workload = { name: 'web', networks: ['default'] } as Workload;
+
+    const related = await hostQueryClient().fetchQuery(
+      workloadRelatedQueryOptions(PROJECT_ID, workload)
+    );
+
+    expect(related.permissions).toEqual({
+      canDeleteAlb: true,
+      canDeleteNetworkService: true,
+      canDeleteNetwork: false,
+    });
+    expect(asked.sort()).toEqual(['httpproxies', 'networks', 'networkservices']);
   });
 });

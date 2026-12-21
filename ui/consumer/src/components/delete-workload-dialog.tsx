@@ -13,7 +13,6 @@ import {
   useDeleteWorkload,
   usePublishedUrl,
   useWorkloadRelatedResources,
-  type DeletePermissions,
   type DeleteWorkloadResult,
   type WorkloadRelatedResources,
 } from '../lib/api';
@@ -33,7 +32,12 @@ import { useEffect, useState } from 'react';
 
 const CONFIRM_VALUE = 'DELETE';
 
-const NO_RELATED: WorkloadRelatedResources = { albs: [], networks: [], serviceProxies: {} };
+const NO_RELATED: WorkloadRelatedResources = {
+  albs: [],
+  networks: [],
+  serviceProxies: {},
+  permissions: { canDeleteAlb: false, canDeleteNetworkService: false, canDeleteNetwork: false },
+};
 
 const ALB_DENIED = "You don't have permission to delete this Application Load Balancer";
 const NETWORK_DENIED = "You don't have permission to delete this Network";
@@ -198,20 +202,17 @@ function RelatedRowSkeleton({ detail, first }: { detail: boolean; first: boolean
 function RelatedSkeleton({
   albs,
   networkCount,
-  permissions,
   workloadName,
 }: {
   albs: { hasHostname: boolean }[];
   networkCount: number;
-  permissions: DeletePermissions;
   workloadName?: string;
 }) {
-  // A row that can't be ticked shows its reason on the second line, so a
-  // permission-denied row is two lines even without a hostname. (Rows disabled
-  // for being shared can't be predicted before the lookup; those still grow.)
+  // A row that can't be ticked shows its reason on a second line and grows
+  // once the lookup says so; neither that nor sharing is known before then.
   const rows = [
-    ...albs.map((alb) => ({ detail: alb.hasHostname || !permissions.canDeleteAlb })),
-    ...Array.from({ length: networkCount }, () => ({ detail: !permissions.canDeleteNetwork })),
+    ...albs.map((alb) => ({ detail: alb.hasHostname })),
+    ...Array.from({ length: networkCount }, () => ({ detail: false })),
   ];
   if (rows.length === 0) return null;
   return (
@@ -243,14 +244,12 @@ export function DeleteWorkloadDialog({
   projectId,
   workload,
   open,
-  permissions,
   onClose,
   onDeleted,
 }: {
   projectId?: string;
   workload?: Workload;
   open: boolean;
-  permissions: DeletePermissions;
   onClose: () => void;
   /** Called as soon as the user confirms, e.g. to leave the workload's detail page. */
   onDeleted?: (workloadName: string) => void;
@@ -280,6 +279,8 @@ export function DeleteWorkloadDialog({
   const relatedAlbs = relatedData?.albs ?? [];
   const relatedNetworks = relatedData?.networks ?? [];
   const hasRelated = relatedAlbs.length > 0 || relatedNetworks.length > 0;
+  const { canDeleteAlb, canDeleteNetworkService, canDeleteNetwork } = (relatedData ?? NO_RELATED)
+    .permissions;
   // An ALB left in place still selects instances by workload name, so it
   // picks a same-named workload back up — worth saying while one is unticked.
   const keptAlb = relatedAlbs.some((alb) => !albs.has(alb.proxyName));
@@ -303,7 +304,7 @@ export function DeleteWorkloadDialog({
       albs: [...albs],
       networks: [...networks],
       related: relatedData,
-      canDeleteNetworkService: permissions.canDeleteNetworkService,
+      canDeleteNetworkService,
     }).then(
       (result) => {
         if (result.failed.length > 0) {
@@ -338,7 +339,6 @@ export function DeleteWorkloadDialog({
             <RelatedSkeleton
               albs={skeletonAlbs}
               networkCount={workload?.networks.length ?? 0}
-              permissions={permissions}
               workloadName={workload?.name}
             />
           )}
@@ -364,7 +364,7 @@ export function DeleteWorkloadDialog({
                     first={index === 0}
                     checked={albs.has(alb.proxyName)}
                     disabledReason={
-                      !permissions.canDeleteAlb
+                      !canDeleteAlb
                         ? ALB_DENIED
                         : alb.sharedWithOtherWorkloads
                           ? 'Also routes to other workloads'
@@ -383,7 +383,7 @@ export function DeleteWorkloadDialog({
                     first={relatedAlbs.length === 0 && index === 0}
                     checked={networks.has(network.name)}
                     disabledReason={
-                      !permissions.canDeleteNetwork
+                      !canDeleteNetwork
                         ? NETWORK_DENIED
                         : network.sharedWith.length > 0
                           ? `Used by ${plural(network.sharedWith.length, 'other workload', 'other workloads')}`

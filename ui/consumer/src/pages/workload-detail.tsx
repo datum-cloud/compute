@@ -24,7 +24,7 @@ import { QuietNotice, SectionFrame } from "../components/surface";
 import { WorkloadInstances } from "../components/workload-instances";
 import { WorkloadLoadBalancers } from "../components/workload-load-balancers";
 import {
-  useDeletePermissions,
+  useCanDeleteWorkload,
   usePublishedUrl,
   useWorkload,
   useWorkloadDeployments,
@@ -243,7 +243,7 @@ function WorkloadLayoutShell({
   );
   const proxyId = published.data?.proxyName;
   const navigate = useNavigate();
-  const permissions = useDeletePermissions(projectId);
+  const permissions = useCanDeleteWorkload(projectId);
   const deleteDialog = useDeleteWorkloadDialog();
   // Hidden (not disabled) without permission, per the portal's RBAC conventions.
   const canDelete =
@@ -263,7 +263,6 @@ function WorkloadLayoutShell({
         projectId={projectId}
         workload={deleteDialog.workload}
         open={deleteDialog.open}
-        permissions={permissions}
         onClose={deleteDialog.close}
         onDeleted={() => navigate(workloadsHref)}
       />
