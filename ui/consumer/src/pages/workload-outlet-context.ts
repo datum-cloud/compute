@@ -10,6 +10,8 @@ import { useOutletContext } from 'react-router';
 
 export type WorkloadOutletContext = {
   workload: Workload;
+  /** The page has read the workload itself, so it can be written to. */
+  actionable: boolean;
   instances: Instance[];
   /** The instances query hasn't answered yet; `instances` is empty until it does. */
   instancesLoading: boolean;

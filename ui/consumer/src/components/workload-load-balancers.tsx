@@ -160,7 +160,15 @@ function AlbRow({ alb, status, projectId }: { alb: ConnectedAlb; status?: AlbSta
  * dialog can only choose a workload with a NetworkService, so one is made
  * first when it has none; if that fails the dialog still opens and says why.
  */
-function AddToLoadBalancer({ projectId, workload }: { projectId: string; workload: Workload }) {
+function AddToLoadBalancer({
+  projectId,
+  workload,
+  disabled,
+}: {
+  projectId: string;
+  workload: Workload;
+  disabled: boolean;
+}) {
   const navigate = useNavigate();
   const [busy, setBusy] = useState(false);
   const open = async () => {
@@ -178,6 +186,7 @@ function AddToLoadBalancer({ projectId, workload }: { projectId: string; workloa
       theme="outline"
       size="xs"
       loading={busy}
+      disabled={disabled}
       onClick={() => void open()}
       icon={<Icon icon={PlusIcon} size={12} aria-hidden />}>
       Add to a load balancer
@@ -192,10 +201,12 @@ export function WorkloadLoadBalancers({
   albStatuses,
   network,
   workload,
+  actionable,
 }: {
   projectId?: string;
   /** Chosen in the portal's create dialog. */
   workload: Workload;
+  actionable: boolean;
   published?: PublishedUrl | null;
   /** The load balancer lookup hasn't answered yet. */
   loading: boolean;
@@ -230,7 +241,11 @@ export function WorkloadLoadBalancers({
             }
             action={
               projectId ? (
-                <AddToLoadBalancer projectId={projectId} workload={workload} />
+                <AddToLoadBalancer
+                  projectId={projectId}
+                  workload={workload}
+                  disabled={!actionable}
+                />
               ) : undefined
             }
           />
