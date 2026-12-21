@@ -120,6 +120,21 @@ func managedResourceGVKs(s *runtime.Scheme, objs ...client.Object) ([]schema.Gro
 	return gvks, nil
 }
 
+// loadFederationRestConfig reads the federation kubeconfig. A kubeconfig has no
+// field for a request limit, and without one client-go allows 5 a second.
+func loadFederationRestConfig(path, contextName string, qps float64, burst int) (*rest.Config, error) {
+	cfg, err := clientcmd.NewNonInteractiveDeferredLoadingClientConfig(
+		&clientcmd.ClientConfigLoadingRules{ExplicitPath: path},
+		&clientcmd.ConfigOverrides{CurrentContext: contextName},
+	).ClientConfig()
+	if err != nil {
+		return nil, err
+	}
+	cfg.QPS = float32(qps)
+	cfg.Burst = burst
+	return cfg, nil
+}
+
 //nolint:gocyclo // main wires all controller paths; complexity is inherent to startup sequencing
 func main() {
 
@@ -129,6 +144,8 @@ func main() {
 	var serverConfigFile string
 	var federationKubeconfig string
 	var federationContext string
+	var federationQPS float64
+	var federationBurst int
 	var enableManagementControllers bool
 	var enableCellControllers bool
 	var instanceTypeDeprecationGracePeriod time.Duration
@@ -144,6 +161,10 @@ func main() {
 			"When omitted, federation features are disabled.")
 	flag.StringVar(&federationContext, "federation-context", "",
 		"Context to use from the federation kubeconfig. When omitted, the current context is used.")
+	flag.Float64Var(&federationQPS, "federation-kube-api-qps", 50,
+		"Requests per second this process may send the federation control plane, for each resource type.")
+	flag.IntVar(&federationBurst, "federation-kube-api-burst", 100,
+		"Requests above --federation-kube-api-qps allowed in a short burst.")
 	flag.BoolVar(&enableManagementControllers, "enable-management-controllers", false,
 		"Enable management-plane controllers (WorkloadDeploymentFederator, InstanceProjector).")
 	flag.BoolVar(&enableCellControllers, "enable-cell-controllers", false,
@@ -206,12 +227,9 @@ func main() {
 	}
 
 	if federationKubeconfig != "" {
-		loader := clientcmd.NewNonInteractiveDeferredLoadingClientConfig(
-			&clientcmd.ClientConfigLoadingRules{ExplicitPath: federationKubeconfig},
-			&clientcmd.ConfigOverrides{CurrentContext: federationContext},
-		)
 		var err error
-		federationRestConfig, err = loader.ClientConfig()
+		federationRestConfig, err = loadFederationRestConfig(
+			federationKubeconfig, federationContext, federationQPS, federationBurst)
 		if err != nil {
 			setupLog.Error(err, "unable to load federation kubeconfig", "path", federationKubeconfig)
 			os.Exit(1)
