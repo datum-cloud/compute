@@ -11,6 +11,7 @@ import {
 } from './topology-canvas';
 import type { ConnectedAlb } from '../lib/api';
 import { parseCpuCores, parseMemoryBytes } from '../lib/resource-usage';
+import { RELATIVE_TIME_TICK_MS, useNow } from '../lib/use-now';
 import { formatUptime, splitSlashValue } from '../lib/format';
 import { formatLocationName, type LocationIndex } from '../lib/locations';
 import { albStatusDisplay, type AlbStatus } from '../lib/alb-status';
@@ -239,6 +240,7 @@ export function TopologyCard({
     [albs, albStatuses, projectId, traffic, handleTraffic, albHref, albMetricsHref]
   );
 
+  const clock = useNow(true, RELATIVE_TIME_TICK_MS);
   const instanceNodes: TopologyInstance[] = useMemo(
     () =>
       instances.map((instance) => {
@@ -267,7 +269,7 @@ export function TopologyCard({
           ),
         };
       }),
-    [instances, locationIndex, projectId, instanceHref, instanceMetricsHref]
+    [instances, locationIndex, projectId, instanceHref, instanceMetricsHref, clock]
   );
 
   // While the workload deploys, stand in for the instances it hasn't created

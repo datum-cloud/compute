@@ -18,6 +18,7 @@ import { WorkloadUrl } from "../components/workload-url";
 import { albStatus, workloadUrlState } from "../lib/alb-status";
 import { WorkloadListCardsSkeleton, WorkloadListTableSkeleton } from "../components/skeletons";
 import { ErrorOrRestrictedState } from "../components/states";
+import { RELATIVE_TIME_TICK_MS, useNow } from "../lib/use-now";
 import {
   useComputeEnablement,
   useInstances,
@@ -268,6 +269,7 @@ function WorkloadCard({
   locationIndex: LocationIndex;
   href: string;
 }) {
+  useNow(true, RELATIVE_TIME_TICK_MS);
   const updatedAt = workload.updatedAt ?? workload.createdAt;
   const tags =
     workload.tags.length > 0

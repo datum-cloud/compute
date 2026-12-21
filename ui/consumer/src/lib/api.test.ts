@@ -422,3 +422,39 @@ describe('a detail page opened from a list', () => {
     expect(instanceShown(client)?.name).toBe('web-0');
   });
 });
+
+describe('a poll that finds nothing new', () => {
+  const item = (name: string, readyReplicas = 1) => ({
+    metadata: { name, uid: name, creationTimestamp: '2026-01-02T03:04:05Z' },
+    status: { readyReplicas },
+  });
+
+  /** The cached list after reading `first`, then after reading `second`. */
+  async function readTwice(first: unknown[], second: unknown[]) {
+    const client = hostQueryClient();
+    const options = { ...workloadsQueryOptions(PROJECT_ID), staleTime: 0 };
+    const read = async (items: unknown[]) => {
+      stubFetch(() => json({ items }));
+      await client.fetchQuery(options);
+      return client.getQueryData<Workload[]>(options.queryKey)!;
+    };
+    return [await read(first), await read(second)] as const;
+  }
+
+  test('keeps the same list, so nothing re-renders', async () => {
+    const [before, after] = await readTwice([item('api'), item('web')], [item('api'), item('web')]);
+
+    expect(after).toBe(before);
+  });
+
+  test('replaces only the workload that changed', async () => {
+    const [before, after] = await readTwice(
+      [item('api'), item('web')],
+      [item('api'), item('web', 2)]
+    );
+
+    expect(after[0]).toBe(before[0]);
+    expect(after[1]).not.toBe(before[1]);
+    expect(after[1].readyReplicas).toBe(2);
+  });
+});

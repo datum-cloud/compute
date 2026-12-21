@@ -28,6 +28,7 @@ import {
   hostWorkloadItems,
   isRecent,
 } from './host-cache';
+import { shareUnchanged } from './share-unchanged';
 import type { RawInstance, RawInstanceList, RawWorkload, RawWorkloadList } from '../adapter';
 import type { Instance, InstanceCondition, Workload } from '../schema';
 import { useEffect } from 'react';
@@ -68,6 +69,7 @@ const POLLED_QUERY = {
   staleTime: REFETCH_INTERVAL_MS,
   refetchOnWindowFocus: true,
   retry: false, // RBAC/entitlement failures shouldn't retry-storm
+  structuralSharing: shareUnchanged,
 } as const;
 
 /** Thrown for non-ok proxy responses; carries the HTTP status for 403 handling. */

@@ -42,6 +42,7 @@ import { deployHeadline, deployState, deployTimeline } from "../lib/deploy-prese
 import { formatLocationName, formatLocationNames, useLocationIndex } from "../lib/locations";
 import { computeActivityLinkResolver, workloadActivityResource } from "../lib/activity";
 import { CurrentUserProvider, type HostPageProps } from "../lib/current-user";
+import { useNow } from "../lib/use-now";
 import { workloadSettling } from "../lib/workload-settling";
 import { allocationOf, formatBytes, parseCpuCores, parseMemoryBytes } from "../lib/resource-usage";
 import { Card, CardHeader, CardTitle } from "@datum-cloud/datum-ui/card";
@@ -215,6 +216,9 @@ function WorkloadLayoutShell({
     error,
     refetch,
   } = useWorkload(projectId, workloadName);
+  const settling = workload ? workloadSettling(workload) : false;
+  // The window closes with time alone, so look again while it is open.
+  useNow(settling, 5_000);
   const {
     data: instances = [],
     isLoading: instancesLoading,
@@ -223,7 +227,7 @@ function WorkloadLayoutShell({
     projectId,
     workloadName,
     // Fast while instances are still coming up, not only while deploying.
-    workload ? workloadSettling(workload) : false,
+    settling,
   );
   const published = usePublishedUrl(projectId, workloadName);
   const locationIndex = useLocationIndex(projectId);
