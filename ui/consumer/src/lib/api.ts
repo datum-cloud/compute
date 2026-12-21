@@ -22,6 +22,7 @@
 import { workloadSettling } from './workload-settling';
 import { toInstance, toInstanceList, toWorkload, toWorkloadList, INSTANCE_LABELS } from '../adapter';
 import { anyAlbProvisioning } from './alb-status';
+import { hostActiveEntitlementsKey, hostSaysServiceIsActive, hostWorkloadItems } from './host-cache';
 import type { RawInstance, RawInstanceList, RawWorkload, RawWorkloadList } from '../adapter';
 import type { Instance, InstanceCondition, Workload } from '../schema';
 import { useEffect } from 'react';
@@ -98,8 +99,19 @@ async function proxyFetch<T>(projectId: string, path: string): Promise<T> {
 
 // ── Workloads ────────────────────────────────────────────────────────────
 
+const WORKLOAD_LIST_LIMIT = 100;
+
+/** The portal's list, to show until the plugin's own read returns. */
+function hostWorkloads(client: QueryClient, projectId: string | undefined): Workload[] | undefined {
+  const items = hostWorkloadItems(client, projectId) as RawWorkload[] | undefined;
+  return items && toWorkloadList(items.slice(0, WORKLOAD_LIST_LIMIT));
+}
+
 async function fetchWorkloads(projectId: string): Promise<Workload[]> {
-  const body = await proxyFetch<RawWorkloadList>(projectId, `${WORKLOADS_PATH}?limit=100`);
+  const body = await proxyFetch<RawWorkloadList>(
+    projectId,
+    `${WORKLOADS_PATH}?limit=${WORKLOAD_LIST_LIMIT}`
+  );
   return toWorkloadList(body.items ?? []);
 }
 
@@ -108,11 +120,16 @@ async function fetchWorkload(projectId: string, name: string): Promise<Workload>
   return toWorkload(raw);
 }
 
-export function workloadsQueryOptions(projectId: string | undefined, enabled = true) {
+export function workloadsQueryOptions(
+  projectId: string | undefined,
+  enabled = true,
+  client?: QueryClient
+) {
   return queryOptions<Workload[], ApiError>({
     queryKey: [PLUGIN_ID, 'workloads', projectId],
     enabled: !!projectId && enabled,
     queryFn: () => fetchWorkloads(projectId as string),
+    placeholderData: client && (() => hostWorkloads(client, projectId)),
     ...POLLED_QUERY,
     refetchInterval: (query) =>
       query.state.data?.some((w) => w.health === 'Deploying' && !w.deleting)
@@ -125,7 +142,8 @@ export function useWorkloads(
   projectId: string | undefined,
   enabled = true
 ): UseQueryResult<Workload[], ApiError> {
-  return useQuery(workloadsQueryOptions(projectId, enabled));
+  const client = useQueryClient();
+  return useQuery(workloadsQueryOptions(projectId, enabled, client));
 }
 
 // ── Compute service entitlement ─────────────────────────────────────────
@@ -144,10 +162,8 @@ const SERVICE_ENTITLEMENTS_PATH = '/apis/services.miloapis.com/v1alpha1/servicee
 
 /** metadata.name of the compute ServiceEntitlement — one per project, named after the service. */
 const COMPUTE_SERVICE_NAME = 'compute';
-/** The service's `status.serviceName`. */
-const COMPUTE_CANONICAL_NAME = 'compute.datumapis.com';
-/** How old the host's list may be and still answer for us: the host's `staleTime` for it. */
-const HOST_ENTITLEMENTS_MAX_AGE_MS = 60_000;
+/** The names the portal may list an Active compute service under. */
+const COMPUTE_SERVICE_NAMES = [COMPUTE_SERVICE_NAME, 'compute.datumapis.com'];
 
 export type EntitlementPhase = 'PendingApproval' | 'Active' | 'Rejected';
 
@@ -187,35 +203,15 @@ async function fetchComputeEntitlement(projectId: string): Promise<ComputeEntitl
   return { phase: isEntitlementPhase(rawPhase) ? rawPhase : 'PendingApproval' };
 }
 
-/** cloud-portal's `serviceEntitlementKeys.active(projectId)`: the sidebar's service gate. */
-function hostActiveEntitlementsKey(projectId: string | undefined): unknown[] {
-  return ['service-entitlements', 'active', projectId];
-}
-
-/**
- * The host caches the ids of the project's Active services, both the Service
- * name and its canonical name. Anything else under the key, including nothing
- * yet or a list that is old or marked out of date, means "don't know": the
- * caller asks the API itself.
- */
-function hostSaysComputeIsActive(client: QueryClient, projectId: string | undefined): boolean {
-  const state = client.getQueryState(hostActiveEntitlementsKey(projectId));
-  if (!state || state.isInvalidated) return false;
-  if (Date.now() - state.dataUpdatedAt > HOST_ENTITLEMENTS_MAX_AGE_MS) return false;
-  const ids = state.data;
-  return (
-    Array.isArray(ids) &&
-    ids.some((id) => id === COMPUTE_SERVICE_NAME || id === COMPUTE_CANONICAL_NAME)
-  );
-}
-
 export function computeEntitlementQueryOptions(projectId: string | undefined) {
   return queryOptions<ComputeEntitlement, ApiError>({
     queryKey: [PLUGIN_ID, 'compute-entitlement', projectId],
     enabled: !!projectId,
     queryFn: async ({ client, queryKey }) => {
       // Saves a round trip before the first workload request.
-      if (hostSaysComputeIsActive(client, projectId)) return { phase: 'Active' };
+      if (hostSaysServiceIsActive(client, projectId, COMPUTE_SERVICE_NAMES)) {
+        return { phase: 'Active' };
+      }
       const previous = client.getQueryData<ComputeEntitlement>(queryKey);
       const next = await fetchComputeEntitlement(projectId as string);
       // Approval happens elsewhere, so the host's cached gate is still the
