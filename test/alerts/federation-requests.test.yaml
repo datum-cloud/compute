@@ -1,0 +1,80 @@
+# Run with test/alerts/test-federation-requests.sh (requires yq and promtool).
+rule_files:
+- federation-requests.rules.yaml
+evaluation_interval: 1m
+tests:
+- name: A hub turning a cell away pages compute, and other hosts and codes do not
+  interval: 1m
+  input_series:
+  - series: rest_client_requests_total{job="compute-metrics",cluster="edge-a",host="karmada.staging.env.datum.net",code="429",method="GET"}
+    values: 0+60x30
+  - series: rest_client_requests_total{job="compute-metrics",cluster="edge-b",host="karmada.staging.env.datum.net",code="404",method="GET"}
+    values: 0+60x30
+  - series: rest_client_requests_total{job="compute-metrics",cluster="edge-c",host="milo-apiserver.datum-system.svc.cluster.local:6443",code="429",method="GET"}
+    values: 0+60x30
+  promql_expr_test:
+  - expr: ALERTS{alertname="ComputeFederationRequestsRejected",alertstate="firing"}
+    eval_time: 25m
+    exp_samples:
+    - labels: ALERTS{alertname="ComputeFederationRequestsRejected",alertstate="firing",cluster="edge-a",severity="warning",service="compute",namespace="compute-system",team="build"}
+      value: 1
+
+- name: A handful of rejections that the client retries does not page
+  interval: 1m
+  input_series:
+  - series: rest_client_requests_total{job="compute-metrics",cluster="edge-a",host="karmada.staging.env.datum.net",code="429",method="GET"}
+    values: 0+2x30
+  promql_expr_test:
+  - expr: ALERTS{alertname="ComputeFederationRequestsRejected",alertstate="firing"}
+    eval_time: 25m
+    exp_samples: []
+
+- name: A slow hub pages for the management plane, which reaches it in-cluster
+  interval: 1m
+  input_series:
+  # 60 requests a minute, every one between 2s and 4s.
+  - series: rest_client_request_duration_seconds_bucket{job="compute-metrics",cluster="core",host="karmada-apiserver.karmada-system.svc.cluster.local:5443",verb="GET",le="2.0"}
+    values: 0+0x30
+  - series: rest_client_request_duration_seconds_bucket{job="compute-metrics",cluster="core",host="karmada-apiserver.karmada-system.svc.cluster.local:5443",verb="GET",le="4.0"}
+    values: 0+60x30
+  - series: rest_client_request_duration_seconds_bucket{job="compute-metrics",cluster="core",host="karmada-apiserver.karmada-system.svc.cluster.local:5443",verb="GET",le="+Inf"}
+    values: 0+60x30
+  - series: rest_client_request_duration_seconds_count{job="compute-metrics",cluster="core",host="karmada-apiserver.karmada-system.svc.cluster.local:5443",verb="GET"}
+    values: 0+60x30
+  promql_expr_test:
+  - expr: count by (cluster) (ALERTS{alertname="ComputeFederationRequestsSlow",alertstate="firing"})
+    eval_time: 25m
+    exp_samples:
+    - labels: '{cluster="core"}'
+      value: 1
+
+- name: Fast requests, a near-idle client and a slow host that is not the hub stay quiet
+  interval: 1m
+  input_series:
+  - series: rest_client_request_duration_seconds_bucket{job="compute-metrics",cluster="fast",host="karmada.staging.env.datum.net",verb="GET",le="2.0"}
+    values: 0+60x30
+  - series: rest_client_request_duration_seconds_bucket{job="compute-metrics",cluster="fast",host="karmada.staging.env.datum.net",verb="GET",le="+Inf"}
+    values: 0+60x30
+  - series: rest_client_request_duration_seconds_count{job="compute-metrics",cluster="fast",host="karmada.staging.env.datum.net",verb="GET"}
+    values: 0+60x30
+  # One slow request a minute is too little traffic to judge.
+  - series: rest_client_request_duration_seconds_bucket{job="compute-metrics",cluster="idle",host="karmada.staging.env.datum.net",verb="GET",le="2.0"}
+    values: 0+0x30
+  - series: rest_client_request_duration_seconds_bucket{job="compute-metrics",cluster="idle",host="karmada.staging.env.datum.net",verb="GET",le="4.0"}
+    values: 0+1x30
+  - series: rest_client_request_duration_seconds_bucket{job="compute-metrics",cluster="idle",host="karmada.staging.env.datum.net",verb="GET",le="+Inf"}
+    values: 0+1x30
+  - series: rest_client_request_duration_seconds_count{job="compute-metrics",cluster="idle",host="karmada.staging.env.datum.net",verb="GET"}
+    values: 0+1x30
+  - series: rest_client_request_duration_seconds_bucket{job="compute-metrics",cluster="milo",host="milo-apiserver.datum-system.svc.cluster.local:6443",verb="GET",le="2.0"}
+    values: 0+0x30
+  - series: rest_client_request_duration_seconds_bucket{job="compute-metrics",cluster="milo",host="milo-apiserver.datum-system.svc.cluster.local:6443",verb="GET",le="4.0"}
+    values: 0+60x30
+  - series: rest_client_request_duration_seconds_bucket{job="compute-metrics",cluster="milo",host="milo-apiserver.datum-system.svc.cluster.local:6443",verb="GET",le="+Inf"}
+    values: 0+60x30
+  - series: rest_client_request_duration_seconds_count{job="compute-metrics",cluster="milo",host="milo-apiserver.datum-system.svc.cluster.local:6443",verb="GET"}
+    values: 0+60x30
+  promql_expr_test:
+  - expr: ALERTS{alertname="ComputeFederationRequestsSlow"}
+    eval_time: 25m
+    exp_samples: []

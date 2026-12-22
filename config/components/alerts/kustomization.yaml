@@ -3,5 +3,6 @@ kind: Component
 
 resources:
   - capacity.yaml
+  - federation-requests.yaml
   - reconcile-storm.yaml
   - shell-sessions.yaml
