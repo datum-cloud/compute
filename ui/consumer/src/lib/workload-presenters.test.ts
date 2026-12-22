@@ -28,6 +28,7 @@ import {
   statusLabel,
   workloadStatusSortWeight,
   workloadStatusTone,
+  canActOnWorkload,
 } from './workload-presenters';
 import type { Instance, Workload, WorkloadHealth } from '../schema';
 import { SETTLING_WINDOW_MS, workloadSettling } from './workload-settling';
@@ -864,5 +865,22 @@ describe('routePortText', () => {
   test('name alone when it does not', () => {
     expect(routePortText({ name: 'grpc' })).toBe('port grpc');
     expect(routePortText(undefined)).toBeUndefined();
+  });
+});
+
+describe('acting on a workload', () => {
+  const workload = { deleting: false } as Workload;
+
+  test('is offered once the page has read it', () => {
+    expect(canActOnWorkload({ workload, borrowed: false, error: null })).toBe(true);
+  });
+
+  test.each([
+    ['still borrowed from a list', { workload, borrowed: true, error: null }],
+    ['being deleted', { workload: { deleting: true } as Workload, borrowed: false, error: null }],
+    ['not loaded', { workload: undefined, borrowed: false, error: null }],
+    ['failing to load', { workload, borrowed: false, error: new Error('gone') }],
+  ])('is not offered while it is %s', (_label, state) => {
+    expect(canActOnWorkload(state)).toBe(false);
   });
 });

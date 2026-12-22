@@ -1,4 +1,4 @@
-import { formatKpiValue, type ChartFormat } from './metric-area-chart';
+import { formatKpiValue, type ChartFormat } from '../lib/chart-format';
 import {
   isPrometheusDenied,
   transformForRecharts,
@@ -9,8 +9,10 @@ import {
 import type { Allocation } from '../lib/resource-usage';
 import { SpinnerIcon } from '@datum-cloud/datum-ui/icons';
 import { cn } from '@datum-cloud/datum-ui/utils';
-import { useId, useMemo, type ReactNode } from 'react';
-import { Area, AreaChart, YAxis } from 'recharts';
+import { lazy, Suspense, useId, useMemo, type ReactNode } from 'react';
+
+// The chart library loads with the first line that needs drawing, not with the page.
+const SparkArea = lazy(() => import('./spark-area'));
 
 /** Compact last-hour sparkline plus current value — table cells and list cards. */
 export function MetricSparkline({
@@ -128,31 +130,16 @@ export function MetricSparkline({
           </div>
         ) : (
           <div className="absolute inset-0">
-            <AreaChart
-              data={rows}
-              responsive
-              width="100%"
-              height={sparkHeight}
-              margin={{ top: 2, right: 0, left: 0, bottom: 2 }}>
-              <defs>
-                <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor={color} stopOpacity={0.3} />
-                  <stop offset="100%" stopColor={color} stopOpacity={0} />
-                </linearGradient>
-              </defs>
-              <YAxis hide domain={[0, yMax]} />
-              <Area
-                type="monotone"
+            <Suspense fallback={null}>
+              <SparkArea
+                rows={rows}
                 dataKey={dataKey}
-                stroke={color}
-                strokeWidth={1.5}
-                fill={`url(#${gradientId})`}
-                fillOpacity={1}
-                dot={false}
-                activeDot={false}
-                isAnimationActive={false}
+                color={color}
+                height={sparkHeight}
+                yMax={yMax}
+                gradientId={gradientId}
               />
-            </AreaChart>
+            </Suspense>
           </div>
         )}
       </div>

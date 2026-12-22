@@ -26,6 +26,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 	mcbuilder "sigs.k8s.io/multicluster-runtime/pkg/builder"
 	mccontext "sigs.k8s.io/multicluster-runtime/pkg/context"
+	mccontroller "sigs.k8s.io/multicluster-runtime/pkg/controller"
 	mcmanager "sigs.k8s.io/multicluster-runtime/pkg/manager"
 	"sigs.k8s.io/multicluster-runtime/pkg/multicluster"
 	mcreconcile "sigs.k8s.io/multicluster-runtime/pkg/reconcile"
@@ -1382,6 +1383,10 @@ func (r *ReferencedDataController) SetupWithManager(mgr mcmanager.Manager, opts 
 		For(&computev1alpha.WorkloadDeployment{}, mcbuilder.WithEngageWithLocalCluster(false)).
 		// Distinct name so it never collides with the cell's WorkloadDeploymentReconciler.
 		Named("referenced-data").
+		// One worker, set here so a manager-wide default cannot raise it. A
+		// companion is deleted once no deployment refers to it, and a second
+		// worker could add a reference in between.
+		WithOptions(mccontroller.Options{MaxConcurrentReconciles: 1}).
 		// Watch source ConfigMaps; re-queue any WD that references them (rotation).
 		Watches(&corev1.ConfigMap{}, func(clusterName multicluster.ClusterName, _ cluster.Cluster) handler.TypedEventHandler[client.Object, mcreconcile.Request] {
 			return handler.TypedEnqueueRequestsFromMapFunc(func(ctx context.Context, obj client.Object) []mcreconcile.Request {

@@ -2,9 +2,13 @@ import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { focusManager, MutationObserver, QueryClient, QueryObserver } from '@tanstack/react-query';
 import {
   albRoutes,
+  canDeleteWorkloadQueryOptions,
   computeEntitlementQueryOptions,
+  workloadRelatedQueryOptions,
   createDemoWorkloadMutationOptions,
   deleteWorkloadMutationOptions,
+  instanceQueryOptions,
+  workloadQueryOptions,
   PLUGIN_ID,
   workloadsQueryOptions,
   type ComputeEntitlement,
@@ -131,6 +135,58 @@ describe('compute entitlement', () => {
 
     expect(hostInvalidated()).toBe(false);
   });
+
+  test.each([['compute'], ['compute.datumapis.com']])(
+    'answers Active without a request when the host already lists %s as active',
+    async (serviceId) => {
+      stubFetch(() => json({ status: { phase: 'Active' } }));
+      const client = hostQueryClient();
+      client.setQueryData(HOST_ACTIVE_ENTITLEMENTS_KEY, ['networking', serviceId]);
+
+      const entitlement = await client.fetchQuery(computeEntitlementQueryOptions(PROJECT_ID));
+
+      expect(entitlement).toEqual({ phase: 'Active' });
+      expect(fetchCalls).toEqual([]);
+    }
+  );
+
+  test.each([
+    ['has not loaded its list', undefined],
+    ['lists only other services', ['networking', 'networking.datumapis.com']],
+    ['caches something other than a list', { compute: true }],
+  ])('asks the API when the host %s', async (_case, hostData) => {
+    stubFetch(() => json({}, 404));
+    const client = hostQueryClient();
+    client.setQueryData(HOST_ACTIVE_ENTITLEMENTS_KEY, hostData);
+
+    const entitlement = await client.fetchQuery(computeEntitlementQueryOptions(PROJECT_ID));
+
+    expect(entitlement).toEqual({ phase: null });
+    expect(fetchCalls).toHaveLength(1);
+  });
+
+  test('asks the API when the host list is older than a minute', async () => {
+    stubFetch(() => json({}, 404));
+    const client = hostQueryClient();
+    client.setQueryData(HOST_ACTIVE_ENTITLEMENTS_KEY, ['compute'], {
+      updatedAt: Date.now() - 60_000 - 1,
+    });
+
+    await client.fetchQuery(computeEntitlementQueryOptions(PROJECT_ID));
+
+    expect(fetchCalls).toHaveLength(1);
+  });
+
+  test('asks the API when the host has marked its list out of date', async () => {
+    stubFetch(() => json({}, 404));
+    const client = hostQueryClient();
+    client.setQueryData(HOST_ACTIVE_ENTITLEMENTS_KEY, ['compute']);
+    await client.invalidateQueries({ queryKey: HOST_ACTIVE_ENTITLEMENTS_KEY });
+
+    await client.fetchQuery(computeEntitlementQueryOptions(PROJECT_ID));
+
+    expect(fetchCalls).toHaveLength(1);
+  });
 });
 
 describe('host caches after writes', () => {
@@ -181,7 +237,12 @@ describe('host caches after writes', () => {
       workloadName: 'web',
       albs: [],
       networks: [],
-      related: { albs: [], networks: [], serviceProxies: {} },
+      related: {
+        albs: [],
+        networks: [],
+        serviceProxies: {},
+        permissions: { canDeleteAlb: false, canDeleteNetworkService: false, canDeleteNetwork: false },
+      },
       canDeleteNetworkService: false,
     };
 
@@ -294,5 +355,152 @@ describe('workloadServicePayload', () => {
   test('is undefined with no named TCP port', () => {
     expect(workloadServicePayload(workload([]))).toBeUndefined();
     expect(servicePortName('--')).toBeUndefined();
+  });
+});
+
+describe('a detail page opened from a list', () => {
+  const WORKLOADS_KEY = [PLUGIN_ID, 'workloads', PROJECT_ID];
+  const INSTANCES_KEY = [PLUGIN_ID, 'instances', PROJECT_ID];
+  const WORKLOAD_INSTANCES_KEY = [PLUGIN_ID, 'workload-instances', PROJECT_ID, 'web'];
+
+  beforeEach(() => {
+    globalThis.fetch = (() => new Promise<Response>(() => {})) as typeof fetch;
+  });
+
+  function workloadShown(client: QueryClient) {
+    const observer = new QueryObserver(client, workloadQueryOptions(PROJECT_ID, 'web', client));
+    const unsubscribe = observer.subscribe(() => {});
+    const { data } = observer.getCurrentResult();
+    unsubscribe();
+    return data;
+  }
+
+  function instanceShown(client: QueryClient) {
+    const observer = new QueryObserver(client, instanceQueryOptions(PROJECT_ID, 'web-0', client));
+    const unsubscribe = observer.subscribe(() => {});
+    const { data } = observer.getCurrentResult();
+    unsubscribe();
+    return data;
+  }
+
+  test("shows the workload from the plugin's list while its own read is out", () => {
+    const client = hostQueryClient();
+    client.setQueryData(WORKLOADS_KEY, [{ name: 'api' }, { name: 'web' }]);
+
+    expect(workloadShown(client)?.name).toBe('web');
+  });
+
+  test("shows it from the portal's list when the plugin has none", () => {
+    const client = hostQueryClient();
+    client.setQueryData(['compute-workloads', 'list', PROJECT_ID], [{ metadata: { name: 'web' } }]);
+
+    expect(workloadShown(client)?.name).toBe('web');
+  });
+
+  test('waits when no list names the workload', () => {
+    const client = hostQueryClient();
+    client.setQueryData(WORKLOADS_KEY, [{ name: 'api' }]);
+
+    expect(workloadShown(client)).toBeUndefined();
+  });
+
+  test('waits when the list is older than a minute', () => {
+    const client = hostQueryClient();
+    client.setQueryData(WORKLOADS_KEY, [{ name: 'web' }], { updatedAt: Date.now() - 61_000 });
+
+    expect(workloadShown(client)).toBeUndefined();
+  });
+
+  test('waits when the list was marked out of date', async () => {
+    const client = hostQueryClient();
+    client.setQueryData(WORKLOADS_KEY, [{ name: 'web' }]);
+    await client.invalidateQueries({ queryKey: WORKLOADS_KEY });
+
+    expect(workloadShown(client)).toBeUndefined();
+  });
+
+  test.each([
+    ['the project', INSTANCES_KEY],
+    ["the workload's", WORKLOAD_INSTANCES_KEY],
+  ])('shows the instance from %s instance list', (_label, key) => {
+    const client = hostQueryClient();
+    client.setQueryData(key, [{ name: 'web-0' }]);
+
+    expect(instanceShown(client)?.name).toBe('web-0');
+  });
+});
+
+describe('a poll that finds nothing new', () => {
+  const item = (name: string, readyReplicas = 1) => ({
+    metadata: { name, uid: name, creationTimestamp: '2026-01-02T03:04:05Z' },
+    status: { readyReplicas },
+  });
+
+  /** The cached list after reading `first`, then after reading `second`. */
+  async function readTwice(first: unknown[], second: unknown[]) {
+    const client = hostQueryClient();
+    const options = { ...workloadsQueryOptions(PROJECT_ID), staleTime: 0 };
+    const read = async (items: unknown[]) => {
+      stubFetch(() => json({ items }));
+      await client.fetchQuery(options);
+      return client.getQueryData<Workload[]>(options.queryKey)!;
+    };
+    return [await read(first), await read(second)] as const;
+  }
+
+  test('keeps the same list, so nothing re-renders', async () => {
+    const [before, after] = await readTwice([item('api'), item('web')], [item('api'), item('web')]);
+
+    expect(after).toBe(before);
+  });
+
+  test('replaces only the workload that changed', async () => {
+    const [before, after] = await readTwice(
+      [item('api'), item('web')],
+      [item('api'), item('web', 2)]
+    );
+
+    expect(after[0]).toBe(before[0]);
+    expect(after[1]).not.toBe(before[1]);
+    expect(after[1].readyReplicas).toBe(2);
+  });
+});
+
+describe('delete permissions', () => {
+  /** Answers every review "allowed" and records which resources were asked about. */
+  function stubReviews(allowed: (resource: string) => boolean = () => true): string[] {
+    const asked: string[] = [];
+    stubFetch((url, init) => {
+      if (!url.endsWith('selfsubjectaccessreviews')) return json({ items: [] });
+      const { resource } = JSON.parse(String(init?.body)).spec.resourceAttributes;
+      asked.push(resource);
+      return json({ status: { allowed: allowed(resource) } });
+    });
+    return asked;
+  }
+
+  test('asks only about the workload before the dialog opens', async () => {
+    const asked = stubReviews();
+
+    await expect(
+      hostQueryClient().fetchQuery(canDeleteWorkloadQueryOptions(PROJECT_ID))
+    ).resolves.toBe(true);
+    expect(asked).toEqual(['workloads']);
+  });
+
+  test('brings the rest with the related resources the dialog waits for', async () => {
+    const asked = stubReviews((resource) => resource !== 'networks');
+    const workload = { name: 'web', networks: ['default'] } as Workload;
+
+    const related = await hostQueryClient().fetchQuery(
+      workloadRelatedQueryOptions(PROJECT_ID, workload)
+    );
+
+    expect(related.permissions).toEqual({
+      canDeleteAlb: true,
+      canDeleteNetworkService: true,
+      canDeleteNetwork: false,
+    });
+    expect(asked.sort()).toEqual(['httpproxies', 'networks', 'networkservices']);
   });
 });

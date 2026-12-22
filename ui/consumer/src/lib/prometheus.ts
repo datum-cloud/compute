@@ -13,7 +13,12 @@ import {
   formatForChart,
   type PrometheusQueryResult,
 } from './prometheus-format';
-import { keepPreviousData, useQuery, type UseQueryResult } from '@tanstack/react-query';
+import {
+  keepPreviousData,
+  queryOptions,
+  useQuery,
+  type UseQueryResult,
+} from '@tanstack/react-query';
 
 export const O11Y_METRICS_API_PATH = '/apis/o11y.miloapis.com/v1alpha1/metrics/api/v1';
 
@@ -186,8 +191,11 @@ export function chartStepFor(timeRange: PrometheusTimeRange): string {
   return `${Math.floor(step / 3600)}h`;
 }
 
-/** Where `usePrometheusChart` puts the project id in its query key. */
+/** Where `prometheusChartQueryOptions` puts each part in its query key. */
 const CHART_KEY_PROJECT_INDEX = 2;
+const CHART_KEY_QUERY_INDEX = 3;
+const CHART_KEY_START_INDEX = 4;
+const CHART_KEY_END_INDEX = 5;
 
 /**
  * `keepPreviousData`, but only while the project stays the same: instance
@@ -202,20 +210,51 @@ export function keepPreviousInProject<T>(
     previousQuery?.queryKey[CHART_KEY_PROJECT_INDEX] === projectId ? keepPreviousData(previous) : undefined;
 }
 
-export function usePrometheusChart(
+/** Chart windows move every 30 or 60 seconds; a longer jump isn't a refresh. */
+const MAX_WINDOW_STEP_MS = 2 * 60_000;
+
+/**
+ * The last result while only the window has moved on, as it does on each
+ * refresh: same project, same query, same length, a little later. Another query,
+ * range or period shows loading, so a chart never draws one thing's data under
+ * another's axes, and a result from long ago doesn't come back as current.
+ */
+function keepPreviousWhileWindowMoves<T>(
+  projectId: string | undefined,
+  query: string | undefined,
+  timeRange: PrometheusTimeRange
+): (previous: T | undefined, previousQuery?: { queryKey: readonly unknown[] }) => T | undefined {
+  const endMs = timeRange.end.getTime();
+  const lengthMs = endMs - timeRange.start.getTime();
+  return (previous, previousQuery) => {
+    const key = previousQuery?.queryKey;
+    const sameChart =
+      !!key &&
+      key[CHART_KEY_PROJECT_INDEX] === projectId &&
+      key[CHART_KEY_QUERY_INDEX] === query &&
+      Number(key[CHART_KEY_END_INDEX]) - Number(key[CHART_KEY_START_INDEX]) === lengthMs;
+    if (!sameChart) return undefined;
+    const movedMs = endMs - Number(key[CHART_KEY_END_INDEX]);
+    return movedMs > 0 && movedMs <= MAX_WINDOW_STEP_MS ? keepPreviousData(previous) : undefined;
+  };
+}
+
+interface PrometheusChartOptions {
+  enabled?: boolean;
+  refetchInterval?: number | false;
+  /** Also keep the last result while a changed query loads, so dependent layout doesn't flicker. */
+  keepPrevious?: boolean;
+}
+
+export function prometheusChartQueryOptions(
   projectId: string | undefined,
   query: string | undefined,
   timeRange: PrometheusTimeRange,
-  options?: {
-    enabled?: boolean;
-    refetchInterval?: number | false;
-    /** Keep the last result while a changed query loads, so dependent layout doesn't flicker. */
-    keepPrevious?: boolean;
-  }
-): UseQueryResult<FormattedMetricData, PrometheusError> {
+  options?: PrometheusChartOptions
+) {
   const step = chartStepFor(timeRange);
-  return useQuery<FormattedMetricData, PrometheusError>({
-    // Keep projectId at CHART_KEY_PROJECT_INDEX; keepPreviousInProject reads it.
+  return queryOptions<FormattedMetricData, PrometheusError>({
+    // The order here is what the CHART_KEY_* indexes read.
     queryKey: [
       PLUGIN_ID,
       'prometheus-chart',
@@ -230,8 +269,19 @@ export function usePrometheusChart(
     refetchInterval: options?.refetchInterval ?? 30_000,
     staleTime: 15_000,
     retry: shouldRetryMetrics,
-    placeholderData: options?.keepPrevious ? keepPreviousInProject(projectId) : undefined,
+    placeholderData: options?.keepPrevious
+      ? keepPreviousInProject(projectId)
+      : keepPreviousWhileWindowMoves(projectId, query, timeRange),
   });
+}
+
+export function usePrometheusChart(
+  projectId: string | undefined,
+  query: string | undefined,
+  timeRange: PrometheusTimeRange,
+  options?: PrometheusChartOptions
+): UseQueryResult<FormattedMetricData, PrometheusError> {
+  return useQuery(prometheusChartQueryOptions(projectId, query, timeRange, options));
 }
 
 export function usePrometheusCard(

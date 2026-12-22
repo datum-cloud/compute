@@ -744,3 +744,19 @@ export function instanceProblem(instance: Instance): InstanceProblem | undefined
       return { tone: 'error', title: 'The instance failed', message, hints: [], showLogs: true };
   }
 }
+
+/**
+ * Whether to offer a write on a workload. A copy borrowed from a list is good to
+ * show, not to act on: its UID, ports and networks may be out of date.
+ */
+export function canActOnWorkload({
+  workload,
+  borrowed,
+  error,
+}: {
+  workload: Workload | undefined;
+  borrowed: boolean;
+  error: unknown;
+}): boolean {
+  return !!workload && !borrowed && !error && !workload.deleting;
+}

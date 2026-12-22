@@ -34,6 +34,7 @@ import { Button } from '@datum-cloud/datum-ui/button';
 import { useCopyToClipboard } from '@datum-cloud/datum-ui/hooks';
 import { Icon } from '@datum-cloud/datum-ui/icons';
 import { cn } from '@datum-cloud/datum-ui/utils';
+import { RELATIVE_TIME_TICK_MS, useNow } from '../lib/use-now';
 import { formatDistanceToNowStrict } from 'date-fns';
 import {
   ChartColumnIncreasingIcon,
@@ -153,6 +154,7 @@ function GeneralCard({
   locationLabel: string;
   locationTooltip?: string;
 }) {
+  useNow(true, RELATIVE_TIME_TICK_MS);
   return (
     <Card size="sm" sectioned className="w-full overflow-hidden" data-testid="compute-plugin-instance-general">
       <CardHeader size="sm" bordered>

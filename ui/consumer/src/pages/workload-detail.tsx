@@ -24,7 +24,7 @@ import { QuietNotice, SectionFrame } from "../components/surface";
 import { WorkloadInstances } from "../components/workload-instances";
 import { WorkloadLoadBalancers } from "../components/workload-load-balancers";
 import {
-  useDeletePermissions,
+  useCanDeleteWorkload,
   usePublishedUrl,
   useWorkload,
   useWorkloadDeployments,
@@ -33,6 +33,7 @@ import {
 import { splitSlashValue } from "../lib/format";
 import { useWorkloadOverviewState } from "../lib/use-workload-overview-state";
 import {
+  canActOnWorkload,
   compactDetailRows,
   firstCrash,
   instancesStarting,
@@ -42,6 +43,7 @@ import { deployHeadline, deployState, deployTimeline } from "../lib/deploy-prese
 import { formatLocationName, formatLocationNames, useLocationIndex } from "../lib/locations";
 import { computeActivityLinkResolver, workloadActivityResource } from "../lib/activity";
 import { CurrentUserProvider, type HostPageProps } from "../lib/current-user";
+import { useNow } from "../lib/use-now";
 import { workloadSettling } from "../lib/workload-settling";
 import { allocationOf, formatBytes, parseCpuCores, parseMemoryBytes } from "../lib/resource-usage";
 import { Card, CardHeader, CardTitle } from "@datum-cloud/datum-ui/card";
@@ -49,7 +51,6 @@ import { identityValues, useProjectResourceIdentity } from "../lib/metrics-queri
 import type { WorkloadOutletContext } from "./workload-outlet-context";
 import { useWorkloadOutlet } from "./workload-outlet-context";
 import WorkloadLogs from "./workload-logs";
-import WorkloadMetrics from "./workload-metrics";
 import type { Instance, Workload } from "../schema";
 import { Icon } from "@datum-cloud/datum-ui/icons";
 import { SettingsIcon } from "lucide-react";
@@ -68,6 +69,8 @@ import {
 const WorkloadActivity = lazy(() => import("./workload-activity"));
 // The topology canvas is the plugin's largest component; load it with its tab.
 const WorkloadTopology = lazy(() => import("./workload-topology"));
+// The metrics charts bring the chart library with them.
+const WorkloadMetrics = lazy(() => import("./workload-metrics"));
 
 const DETAIL_DATE_FORMAT: Intl.DateTimeFormatOptions = {
   day: "2-digit",
@@ -211,9 +214,14 @@ function WorkloadLayoutShell({
   const {
     data: workload,
     isLoading,
+    isPlaceholderData,
     error,
     refetch,
   } = useWorkload(projectId, workloadName);
+  const actionable = canActOnWorkload({ workload, borrowed: isPlaceholderData, error });
+  const settling = workload ? workloadSettling(workload) : false;
+  // The window closes with time alone, so look again while it is open.
+  useNow(settling, 5_000);
   const {
     data: instances = [],
     isLoading: instancesLoading,
@@ -222,7 +230,7 @@ function WorkloadLayoutShell({
     projectId,
     workloadName,
     // Fast while instances are still coming up, not only while deploying.
-    workload ? workloadSettling(workload) : false,
+    settling,
   );
   const published = usePublishedUrl(projectId, workloadName);
   const locationIndex = useLocationIndex(projectId);
@@ -238,12 +246,10 @@ function WorkloadLayoutShell({
   );
   const proxyId = published.data?.proxyName;
   const navigate = useNavigate();
-  const permissions = useDeletePermissions(projectId);
+  const permissions = useCanDeleteWorkload(projectId);
   const deleteDialog = useDeleteWorkloadDialog();
   // Hidden (not disabled) without permission, per the portal's RBAC conventions.
-  const canDelete =
-    !isLoading && !error && !!workload && !workload.deleting &&
-    !permissions.isLoading && permissions.canDeleteWorkload;
+  const canDelete = actionable && !permissions.isLoading && permissions.canDeleteWorkload;
 
   return (
     <WorkloadPageChrome
@@ -258,7 +264,6 @@ function WorkloadLayoutShell({
         projectId={projectId}
         workload={deleteDialog.workload}
         open={deleteDialog.open}
-        permissions={permissions}
         onClose={deleteDialog.close}
         onDeleted={() => navigate(workloadsHref)}
       />
@@ -287,6 +292,7 @@ function WorkloadLayoutShell({
           context={
             {
               workload,
+              actionable,
               instances,
               instancesLoading,
               instancesError,
@@ -327,6 +333,7 @@ export function WorkloadOverview() {
   const context = useWorkloadOutlet();
   const {
     workload,
+    actionable,
     instances,
     instancesLoading,
     instancesError,
@@ -444,6 +451,7 @@ export function WorkloadOverview() {
         albStatuses={albStatuses}
         network={workload.networks[0]}
         workload={workload}
+        actionable={actionable}
       />
 
       <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-2">
@@ -513,7 +521,14 @@ export default function WorkloadDetail({ currentUser }: HostPageProps) {
               </Suspense>
             }
           />
-          <Route path="metrics" element={<WorkloadMetrics />} />
+          <Route
+            path="metrics"
+            element={
+              <Suspense fallback={<WorkloadMetricsSkeleton />}>
+                <WorkloadMetrics />
+              </Suspense>
+            }
+          />
           <Route path="logs" element={<WorkloadLogs />} />
           <Route
             path="activity"

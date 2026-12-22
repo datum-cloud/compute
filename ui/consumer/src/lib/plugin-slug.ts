@@ -11,7 +11,8 @@
  * `cloud-portal/app/modules/plugins/client/use-project-plugins.ts`.
  */
 import { PLUGIN_ID } from './api';
-import { useQuery, type UseQueryResult } from '@tanstack/react-query';
+import { hostPluginSlug } from './host-cache';
+import { queryOptions, useQuery, type UseQueryResult } from '@tanstack/react-query';
 
 interface PublicPluginSummary {
   slug: string;
@@ -36,14 +37,21 @@ async function fetchOwnPluginSlug(projectId: string): Promise<string | undefined
   return plugins.find((plugin) => plugin.manifest.name === PLUGIN_ID)?.slug;
 }
 
-export function useOwnPluginSlug(projectId: string | undefined): UseQueryResult<string | undefined> {
-  return useQuery({
+export function ownPluginSlugQueryOptions(projectId: string | undefined) {
+  return queryOptions<string | undefined>({
     queryKey: [PLUGIN_ID, 'own-plugin-slug', projectId],
-    queryFn: () => fetchOwnPluginSlug(projectId as string),
+    // The portal has usually read the same list already.
+    queryFn: async ({ client }) =>
+      hostPluginSlug(client, projectId as string, PLUGIN_ID) ??
+      (await fetchOwnPluginSlug(projectId as string)),
     enabled: !!projectId,
     staleTime: 5 * 60_000,
     retry: false,
   });
+}
+
+export function useOwnPluginSlug(projectId: string | undefined): UseQueryResult<string | undefined> {
+  return useQuery(ownPluginSlugQueryOptions(projectId));
 }
 
 /** This plugin's own mounted page for a project, once its slug is known. */

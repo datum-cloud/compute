@@ -22,6 +22,13 @@
 import { workloadSettling } from './workload-settling';
 import { toInstance, toInstanceList, toWorkload, toWorkloadList, INSTANCE_LABELS } from '../adapter';
 import { anyAlbProvisioning } from './alb-status';
+import {
+  hostActiveEntitlementsKey,
+  hostSaysServiceIsActive,
+  hostWorkloadItems,
+  isRecent,
+} from './host-cache';
+import { shareUnchanged } from './share-unchanged';
 import type { RawInstance, RawInstanceList, RawWorkload, RawWorkloadList } from '../adapter';
 import type { Instance, InstanceCondition, Workload } from '../schema';
 import { useEffect } from 'react';
@@ -62,6 +69,7 @@ const POLLED_QUERY = {
   staleTime: REFETCH_INTERVAL_MS,
   refetchOnWindowFocus: true,
   retry: false, // RBAC/entitlement failures shouldn't retry-storm
+  structuralSharing: shareUnchanged,
 } as const;
 
 /** Thrown for non-ok proxy responses; carries the HTTP status for 403 handling. */
@@ -98,8 +106,19 @@ async function proxyFetch<T>(projectId: string, path: string): Promise<T> {
 
 // ── Workloads ────────────────────────────────────────────────────────────
 
+const WORKLOAD_LIST_LIMIT = 100;
+
+/** The portal's list, to show until the plugin's own read returns. */
+function hostWorkloads(client: QueryClient, projectId: string | undefined): Workload[] | undefined {
+  const items = hostWorkloadItems(client, projectId) as RawWorkload[] | undefined;
+  return items && toWorkloadList(items.slice(0, WORKLOAD_LIST_LIMIT));
+}
+
 async function fetchWorkloads(projectId: string): Promise<Workload[]> {
-  const body = await proxyFetch<RawWorkloadList>(projectId, `${WORKLOADS_PATH}?limit=100`);
+  const body = await proxyFetch<RawWorkloadList>(
+    projectId,
+    `${WORKLOADS_PATH}?limit=${WORKLOAD_LIST_LIMIT}`
+  );
   return toWorkloadList(body.items ?? []);
 }
 
@@ -108,11 +127,16 @@ async function fetchWorkload(projectId: string, name: string): Promise<Workload>
   return toWorkload(raw);
 }
 
-export function workloadsQueryOptions(projectId: string | undefined, enabled = true) {
+export function workloadsQueryOptions(
+  projectId: string | undefined,
+  enabled = true,
+  client?: QueryClient
+) {
   return queryOptions<Workload[], ApiError>({
     queryKey: [PLUGIN_ID, 'workloads', projectId],
     enabled: !!projectId && enabled,
     queryFn: () => fetchWorkloads(projectId as string),
+    placeholderData: client && (() => hostWorkloads(client, projectId)),
     ...POLLED_QUERY,
     refetchInterval: (query) =>
       query.state.data?.some((w) => w.health === 'Deploying' && !w.deleting)
@@ -125,7 +149,22 @@ export function useWorkloads(
   projectId: string | undefined,
   enabled = true
 ): UseQueryResult<Workload[], ApiError> {
-  return useQuery(workloadsQueryOptions(projectId, enabled));
+  const client = useQueryClient();
+  return useQuery(workloadsQueryOptions(projectId, enabled, client));
+}
+
+/** The item called `name` in any recent list cached under `listKey`, for a page to open with. */
+function fromCachedList<T extends { name: string }>(
+  client: QueryClient,
+  listKey: readonly unknown[],
+  name: string | undefined
+): T | undefined {
+  for (const { state } of client.getQueryCache().findAll({ queryKey: listKey })) {
+    if (!isRecent(state) || !Array.isArray(state.data)) continue;
+    const item = (state.data as T[]).find((candidate) => candidate.name === name);
+    if (item) return item;
+  }
+  return undefined;
 }
 
 // ── Compute service entitlement ─────────────────────────────────────────
@@ -144,6 +183,8 @@ const SERVICE_ENTITLEMENTS_PATH = '/apis/services.miloapis.com/v1alpha1/servicee
 
 /** metadata.name of the compute ServiceEntitlement — one per project, named after the service. */
 const COMPUTE_SERVICE_NAME = 'compute';
+/** The names the portal may list an Active compute service under. */
+const COMPUTE_SERVICE_NAMES = [COMPUTE_SERVICE_NAME, 'compute.datumapis.com'];
 
 export type EntitlementPhase = 'PendingApproval' | 'Active' | 'Rejected';
 
@@ -183,16 +224,15 @@ async function fetchComputeEntitlement(projectId: string): Promise<ComputeEntitl
   return { phase: isEntitlementPhase(rawPhase) ? rawPhase : 'PendingApproval' };
 }
 
-/** cloud-portal's `serviceEntitlementKeys.active(projectId)`: the sidebar's service gate. */
-function hostActiveEntitlementsKey(projectId: string | undefined): unknown[] {
-  return ['service-entitlements', 'active', projectId];
-}
-
 export function computeEntitlementQueryOptions(projectId: string | undefined) {
   return queryOptions<ComputeEntitlement, ApiError>({
     queryKey: [PLUGIN_ID, 'compute-entitlement', projectId],
     enabled: !!projectId,
     queryFn: async ({ client, queryKey }) => {
+      // Saves a round trip before the first workload request.
+      if (hostSaysServiceIsActive(client, projectId, COMPUTE_SERVICE_NAMES)) {
+        return { phase: 'Active' };
+      }
       const previous = client.getQueryData<ComputeEntitlement>(queryKey);
       const next = await fetchComputeEntitlement(projectId as string);
       // Approval happens elsewhere, so the host's cached gate is still the
@@ -525,20 +565,34 @@ export function useCreateDemoWorkload(
   return useMutation(createDemoWorkloadMutationOptions(projectId));
 }
 
-export function useWorkload(
+export function workloadQueryOptions(
   projectId: string | undefined,
-  name: string | undefined
-): UseQueryResult<Workload, ApiError> {
-  return useQuery({
+  name: string | undefined,
+  client?: QueryClient
+) {
+  return queryOptions<Workload, ApiError>({
     queryKey: [PLUGIN_ID, 'workload', projectId, name],
     enabled: !!projectId && !!name,
     queryFn: () => fetchWorkload(projectId as string, name as string),
+    placeholderData:
+      client &&
+      (() =>
+        fromCachedList<Workload>(client, [PLUGIN_ID, 'workloads', projectId], name) ??
+        hostWorkloads(client, projectId)?.find((workload) => workload.name === name)),
     ...POLLED_QUERY,
     // Fast while deploying, and while instances are still coming up after
     // the workload reports Available (a placement exists seconds before they serve).
     refetchInterval: (query) =>
       query.state.data && workloadSettling(query.state.data) ? DEPLOYING_REFETCH_INTERVAL_MS : REFETCH_INTERVAL_MS,
   });
+}
+
+export function useWorkload(
+  projectId: string | undefined,
+  name: string | undefined
+): UseQueryResult<Workload, ApiError> {
+  const client = useQueryClient();
+  return useQuery(workloadQueryOptions(projectId, name, client));
 }
 
 // ── Instances ────────────────────────────────────────────────────────────
@@ -600,16 +654,30 @@ export function useWorkloadInstances(
   });
 }
 
+export function instanceQueryOptions(
+  projectId: string | undefined,
+  instanceName: string | undefined,
+  client?: QueryClient
+) {
+  return queryOptions<Instance, ApiError>({
+    queryKey: [PLUGIN_ID, 'instance', projectId, instanceName],
+    enabled: !!projectId && !!instanceName,
+    queryFn: () => fetchInstance(projectId as string, instanceName as string),
+    placeholderData:
+      client &&
+      (() =>
+        fromCachedList<Instance>(client, [PLUGIN_ID, 'instances', projectId], instanceName) ??
+        fromCachedList<Instance>(client, [PLUGIN_ID, 'workload-instances', projectId], instanceName)),
+    ...POLLED_QUERY,
+  });
+}
+
 export function useInstance(
   projectId: string | undefined,
   instanceName: string | undefined
 ): UseQueryResult<Instance, ApiError> {
-  return useQuery({
-    queryKey: [PLUGIN_ID, 'instance', projectId, instanceName],
-    enabled: !!projectId && !!instanceName,
-    queryFn: () => fetchInstance(projectId as string, instanceName as string),
-    ...POLLED_QUERY,
-  });
+  const client = useQueryClient();
+  return useQuery(instanceQueryOptions(projectId, instanceName, client));
 }
 
 // ── Workload deployments ─────────────────────────────────────────────────
@@ -1012,16 +1080,25 @@ export interface WorkloadRelatedResources {
   /** NetworkService name → every HTTPProxy that backends to it, so a service
    * still used by an ALB the user keeps is not deleted out from under it. */
   serviceProxies: Record<string, string[]>;
+  /** What the user may delete of the above; read here so the dialog waits for it. */
+  permissions: RelatedDeletePermissions;
+}
+
+export interface RelatedDeletePermissions {
+  canDeleteAlb: boolean;
+  canDeleteNetworkService: boolean;
+  canDeleteNetwork: boolean;
 }
 
 async function fetchWorkloadRelatedResources(
   projectId: string,
   workload: Workload
 ): Promise<WorkloadRelatedResources> {
-  const [services, proxies, workloads] = await Promise.all([
+  const [services, proxies, workloads, permissions] = await Promise.all([
     listOrUnavailable<RawNetworkService>(projectId, NETWORKSERVICES_PATH),
     listOrUnavailable<RawHttpProxy>(projectId, HTTPPROXIES_PATH),
     fetchWorkloads(projectId),
+    fetchRelatedDeletePermissions(projectId),
   ]);
 
   const networks = workload.networks.map((name) => ({
@@ -1032,7 +1109,7 @@ async function fetchWorkloadRelatedResources(
   }));
 
   if (services === null || proxies === null) {
-    return { albs: [], networks, serviceProxies: {} };
+    return { albs: [], networks, serviceProxies: {}, permissions };
   }
 
   const { serviceNamesByWorkload, proxiesByWorkload } = indexWorkloadProxies(services, proxies);
@@ -1059,19 +1136,26 @@ async function fetchWorkloadRelatedResources(
     });
   }
 
-  return { albs, networks, serviceProxies };
+  return { albs, networks, serviceProxies, permissions };
+}
+
+export function workloadRelatedQueryOptions(
+  projectId: string | undefined,
+  workload: Workload | undefined
+) {
+  return queryOptions<WorkloadRelatedResources, ApiError>({
+    queryKey: [PLUGIN_ID, 'workload-related', projectId, workload?.name],
+    enabled: !!projectId && !!workload,
+    queryFn: () => fetchWorkloadRelatedResources(projectId as string, workload as Workload),
+    retry: false,
+  });
 }
 
 export function useWorkloadRelatedResources(
   projectId: string | undefined,
   workload: Workload | undefined
 ): UseQueryResult<WorkloadRelatedResources, ApiError> {
-  return useQuery({
-    queryKey: [PLUGIN_ID, 'workload-related', projectId, workload?.name],
-    enabled: !!projectId && !!workload,
-    queryFn: () => fetchWorkloadRelatedResources(projectId as string, workload as Workload),
-    retry: false,
-  });
+  return useQuery(workloadRelatedQueryOptions(projectId, workload));
 }
 
 // ── Delete permissions ───────────────────────────────────────────────────
@@ -1105,43 +1189,34 @@ export async function canPerform(
   return !!body.status?.allowed && !body.status?.denied;
 }
 
-export interface DeletePermissions {
-  canDeleteWorkload: boolean;
-  canDeleteAlb: boolean;
-  canDeleteNetworkService: boolean;
-  canDeleteNetwork: boolean;
+async function fetchRelatedDeletePermissions(
+  projectId: string
+): Promise<RelatedDeletePermissions> {
+  const [canDeleteAlb, canDeleteNetworkService, canDeleteNetwork] = await Promise.all([
+    canPerform(projectId, 'networking.datumapis.com', 'httpproxies', 'delete'),
+    canPerform(projectId, 'networking.datumapis.com', 'networkservices', 'delete'),
+    canPerform(projectId, 'networking.datumapis.com', 'networks', 'delete'),
+  ]);
+  return { canDeleteAlb, canDeleteNetworkService, canDeleteNetwork };
 }
 
-const NO_DELETE_PERMISSIONS: DeletePermissions = {
-  canDeleteWorkload: false,
-  canDeleteAlb: false,
-  canDeleteNetworkService: false,
-  canDeleteNetwork: false,
-};
-
-async function fetchDeletePermissions(projectId: string): Promise<DeletePermissions> {
-  const [canDeleteWorkload, canDeleteAlb, canDeleteNetworkService, canDeleteNetwork] =
-    await Promise.all([
-      canPerform(projectId, 'compute.datumapis.com', 'workloads', 'delete'),
-      canPerform(projectId, 'networking.datumapis.com', 'httpproxies', 'delete'),
-      canPerform(projectId, 'networking.datumapis.com', 'networkservices', 'delete'),
-      canPerform(projectId, 'networking.datumapis.com', 'networks', 'delete'),
-    ]);
-  return { canDeleteWorkload, canDeleteAlb, canDeleteNetworkService, canDeleteNetwork };
-}
-
-export function useDeletePermissions(
-  projectId: string | undefined
-): DeletePermissions & { isLoading: boolean } {
-  const query = useQuery({
+export function canDeleteWorkloadQueryOptions(projectId: string | undefined) {
+  return queryOptions({
     queryKey: [PLUGIN_ID, 'permissions', projectId],
     enabled: !!projectId,
-    queryFn: () => fetchDeletePermissions(projectId as string),
+    queryFn: () => canPerform(projectId as string, 'compute.datumapis.com', 'workloads', 'delete'),
     staleTime: PERMISSION_STALE_MS,
     retry: false,
   });
+}
+
+export function useCanDeleteWorkload(projectId: string | undefined): {
+  canDeleteWorkload: boolean;
+  isLoading: boolean;
+} {
+  const query = useQuery(canDeleteWorkloadQueryOptions(projectId));
   // Pending (including disabled) reads as loading so nothing flashes in and out.
-  return { ...(query.data ?? NO_DELETE_PERMISSIONS), isLoading: query.isPending };
+  return { canDeleteWorkload: query.data ?? false, isLoading: query.isPending };
 }
 
 // ── Load balancer backend ────────────────────────────────────────────────

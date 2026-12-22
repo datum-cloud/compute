@@ -1,3 +1,4 @@
+import { everyWhileVisible } from '../lib/every-while-visible';
 import { useEffect, useMemo, useState } from 'react';
 
 export const OVERVIEW_RANGE_OPTIONS = [
@@ -31,8 +32,7 @@ export function useOverviewRange(value: OverviewRangeValue): OverviewRange {
 
   useEffect(() => {
     setNow(tickNow());
-    const timer = window.setInterval(() => setNow(tickNow()), OVERVIEW_TICK_MS);
-    return () => window.clearInterval(timer);
+    return everyWhileVisible(() => setNow(tickNow()), OVERVIEW_TICK_MS);
   }, [value]);
 
   return useMemo(() => {
