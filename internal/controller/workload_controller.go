@@ -225,27 +225,11 @@ func (r *WorkloadReconciler) Reconcile(ctx context.Context, req mcreconcile.Requ
 	// workload owns would replace its spec, and the owner would write it back,
 	// so neither workload would keep a stable deployment. Orphans are removed
 	// above regardless; nothing is created or changed until the names differ.
-	conflicts, err := deploymentNameConflicts(ctx, cl.GetClient(), &workload, desired)
+	held, err := holdForDeploymentNameConflicts(ctx, cl.GetClient(), &workload, desired)
 	if err != nil {
-		return ctrl.Result{}, fmt.Errorf("failed checking deployment names: %w", err)
+		return ctrl.Result{}, err
 	}
-	if len(conflicts) > 0 {
-		message := strings.Join(conflicts, "; ")
-		changed := apimeta.SetStatusCondition(&workload.Status.Conditions, metav1.Condition{
-			Type:               workloadConditionTypeAvailable,
-			Status:             metav1.ConditionFalse,
-			Reason:             computev1alpha.WorkloadReasonDeploymentNameConflict,
-			Message:            message,
-			ObservedGeneration: workload.Generation,
-		})
-
-		if changed {
-			if err := cl.GetClient().Status().Update(ctx, &workload); err != nil {
-				return ctrl.Result{}, fmt.Errorf("failed updating workload status: %w", err)
-			}
-		}
-
-		logger.Info("deployment names are already in use", "conflicts", message)
+	if held {
 		return ctrl.Result{RequeueAfter: deploymentNameConflictRetry}, nil
 	}
 
@@ -287,6 +271,42 @@ func (r *WorkloadReconciler) Reconcile(ctx context.Context, req mcreconcile.Requ
 	}
 
 	return ctrl.Result{}, r.reconcileWorkloadStatus(ctx, cl.GetClient(), &workload, placementDeployments)
+}
+
+// holdForDeploymentNameConflicts reports on the workload's Available condition
+// that its deployments cannot be written because their names are taken, and
+// returns true so the caller stops before creating or changing anything. It
+// returns false when every name is free or already this workload's own.
+func holdForDeploymentNameConflicts(
+	ctx context.Context,
+	c client.Client,
+	workload *computev1alpha.Workload,
+	desired []computev1alpha.WorkloadDeployment,
+) (bool, error) {
+	conflicts, err := deploymentNameConflicts(ctx, c, workload, desired)
+	if err != nil {
+		return false, fmt.Errorf("failed checking deployment names: %w", err)
+	}
+	if len(conflicts) == 0 {
+		return false, nil
+	}
+
+	message := strings.Join(conflicts, "; ")
+	changed := apimeta.SetStatusCondition(&workload.Status.Conditions, metav1.Condition{
+		Type:               workloadConditionTypeAvailable,
+		Status:             metav1.ConditionFalse,
+		Reason:             computev1alpha.WorkloadReasonDeploymentNameConflict,
+		Message:            message,
+		ObservedGeneration: workload.Generation,
+	})
+	if changed {
+		if err := c.Status().Update(ctx, workload); err != nil {
+			return false, fmt.Errorf("failed updating workload status: %w", err)
+		}
+	}
+
+	log.FromContext(ctx).Info("deployment names are already in use", "conflicts", message)
+	return true, nil
 }
 
 // deploymentNameConflicts reports each desired deployment whose name is

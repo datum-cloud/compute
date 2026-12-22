@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -69,6 +70,7 @@ func nameTestClient(t *testing.T, objs ...client.Object) client.Client {
 			newTestComputeAvailability(testLocationName),
 		).
 		WithObjects(objs...).
+		WithStatusSubresource(&computev1alpha.Workload{}).
 		WithIndex(&computev1alpha.WorkloadDeployment{}, deploymentWorkloadUIDIndex, deploymentWorkloadUIDIndexFunc).
 		Build()
 }
@@ -106,29 +108,29 @@ func TestDeploymentNameConflicts_OtherWorkloadHoldsName(t *testing.T) {
 }
 
 // TestDeploymentNameConflicts_SameWorkloadTwoPlacements covers the collision
-// inside one workload: placement "web" at location "us-east" and placement
-// "web-us" at location "east" both resolve to "app-web-us-east".
+// inside one workload: placement "ingress" at location "us-east" and placement
+// "ingress-us" at location "east" both resolve to "app-ingress-us-east".
 func TestDeploymentNameConflicts_SameWorkloadTwoPlacements(t *testing.T) {
 	t.Parallel()
 
 	workload := nameTestWorkload("app", "uid-app", nil)
 	desired := []computev1alpha.WorkloadDeployment{
 		{
-			ObjectMeta: metav1.ObjectMeta{Name: "app-web-us-east", Namespace: workload.Namespace},
-			Spec:       computev1alpha.WorkloadDeploymentSpec{PlacementName: "web"},
+			ObjectMeta: metav1.ObjectMeta{Name: "app-ingress-us-east", Namespace: workload.Namespace},
+			Spec:       computev1alpha.WorkloadDeploymentSpec{PlacementName: "ingress"},
 		},
 		{
-			ObjectMeta: metav1.ObjectMeta{Name: "app-web-us-east", Namespace: workload.Namespace},
-			Spec:       computev1alpha.WorkloadDeploymentSpec{PlacementName: "web-us"},
+			ObjectMeta: metav1.ObjectMeta{Name: "app-ingress-us-east", Namespace: workload.Namespace},
+			Spec:       computev1alpha.WorkloadDeploymentSpec{PlacementName: "ingress-us"},
 		},
 	}
 
 	conflicts, err := deploymentNameConflicts(context.Background(), nameTestClient(t), workload, desired)
 	require.NoError(t, err)
 	require.Len(t, conflicts, 1)
-	assert.Contains(t, conflicts[0], "app-web-us-east")
-	assert.Contains(t, conflicts[0], `"web"`)
-	assert.Contains(t, conflicts[0], `"web-us"`)
+	assert.Contains(t, conflicts[0], "app-ingress-us-east")
+	assert.Contains(t, conflicts[0], `"ingress"`)
+	assert.Contains(t, conflicts[0], `"ingress-us"`)
 }
 
 // TestDeploymentNameConflicts_NoConflict checks the ordinary cases are left
@@ -136,7 +138,7 @@ func TestDeploymentNameConflicts_SameWorkloadTwoPlacements(t *testing.T) {
 func TestDeploymentNameConflicts_NoConflict(t *testing.T) {
 	t.Parallel()
 
-	workload := nameTestWorkload("app", "uid-app", map[string][]string{"web": {testLocationName}})
+	workload := nameTestWorkload("app", "uid-app", map[string][]string{"ingress": {testLocationName}})
 	r := &WorkloadReconciler{}
 
 	t.Run("name is free", func(t *testing.T) {
@@ -151,7 +153,7 @@ func TestDeploymentNameConflicts_NoConflict(t *testing.T) {
 
 	t.Run("workload already owns it", func(t *testing.T) {
 		t.Parallel()
-		cl := nameTestClient(t, ownedDeployment("app-web-"+testLocationName, workload))
+		cl := nameTestClient(t, ownedDeployment("app-ingress-"+testLocationName, workload))
 		desired, _, err := r.getDeploymentsForWorkload(context.Background(), cl, workload)
 		require.NoError(t, err)
 		conflicts, err := deploymentNameConflicts(context.Background(), cl, workload, desired)
@@ -167,9 +169,9 @@ func TestDeploymentNameConflicts_NoConflict(t *testing.T) {
 func TestDeploymentNameConflicts_RecreatedWorkload(t *testing.T) {
 	t.Parallel()
 
-	old := nameTestWorkload("app", "uid-old", map[string][]string{"web": {testLocationName}})
-	recreated := nameTestWorkload("app", "uid-new", map[string][]string{"web": {testLocationName}})
-	cl := nameTestClient(t, ownedDeployment("app-web-"+testLocationName, old))
+	old := nameTestWorkload("app", "uid-old", map[string][]string{"ingress": {testLocationName}})
+	recreated := nameTestWorkload("app", "uid-new", map[string][]string{"ingress": {testLocationName}})
+	cl := nameTestClient(t, ownedDeployment("app-ingress-"+testLocationName, old))
 	r := &WorkloadReconciler{}
 
 	desired, _, err := r.getDeploymentsForWorkload(context.Background(), cl, recreated)
@@ -177,4 +179,66 @@ func TestDeploymentNameConflicts_RecreatedWorkload(t *testing.T) {
 	conflicts, err := deploymentNameConflicts(context.Background(), cl, recreated, desired)
 	require.NoError(t, err)
 	assert.Len(t, conflicts, 1)
+}
+
+// TestHoldForDeploymentNameConflicts_ReportsOnWorkloadStatus checks what the
+// reconciler does with a conflict: it tells the workload's owner on the
+// Available condition, leaves the other workload's deployment exactly as it
+// was, and says the same thing again on the next pass without another write.
+func TestHoldForDeploymentNameConflicts_ReportsOnWorkloadStatus(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	first := nameTestWorkload("a-b", "uid-first", map[string][]string{"c": {testLocationName}})
+	second := nameTestWorkload("a", "uid-second", map[string][]string{"b-c": {testLocationName}})
+	holder := ownedDeployment("a-b-c-"+testLocationName, first)
+	cl := nameTestClient(t, first, second, holder)
+	require.NoError(t, cl.Get(ctx, client.ObjectKeyFromObject(second), second))
+
+	desired, _, err := (&WorkloadReconciler{}).getDeploymentsForWorkload(ctx, cl, second)
+	require.NoError(t, err)
+
+	held, err := holdForDeploymentNameConflicts(ctx, cl, second, desired)
+	require.NoError(t, err)
+	assert.True(t, held, "the reconciler must stop before writing deployments")
+
+	var stored computev1alpha.Workload
+	require.NoError(t, cl.Get(ctx, client.ObjectKeyFromObject(second), &stored))
+	cond := apimeta.FindStatusCondition(stored.Status.Conditions, workloadConditionTypeAvailable)
+	require.NotNil(t, cond)
+	assert.Equal(t, metav1.ConditionFalse, cond.Status)
+	assert.Equal(t, computev1alpha.WorkloadReasonDeploymentNameConflict, cond.Reason)
+	assert.Contains(t, cond.Message, "a-b-c-"+testLocationName)
+
+	var untouched computev1alpha.WorkloadDeployment
+	require.NoError(t, cl.Get(ctx, client.ObjectKeyFromObject(holder), &untouched))
+	assert.Equal(t, holder.ResourceVersion, untouched.ResourceVersion, "the holder's deployment must not be written")
+	assert.Empty(t, untouched.Spec.WorkloadRef.Name)
+
+	// Same answer next pass, and the stored workload is not written again.
+	before := stored.ResourceVersion
+	held, err = holdForDeploymentNameConflicts(ctx, cl, &stored, desired)
+	require.NoError(t, err)
+	assert.True(t, held)
+	require.NoError(t, cl.Get(ctx, client.ObjectKeyFromObject(second), &stored))
+	assert.Equal(t, before, stored.ResourceVersion)
+}
+
+// TestHoldForDeploymentNameConflicts_FreeNamesProceed checks that a workload
+// with no clash is left alone: not held, no condition written.
+func TestHoldForDeploymentNameConflicts_FreeNamesProceed(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	workload := nameTestWorkload("app", "uid-app", map[string][]string{"ingress": {testLocationName}})
+	cl := nameTestClient(t, workload)
+	require.NoError(t, cl.Get(ctx, client.ObjectKeyFromObject(workload), workload))
+
+	desired, _, err := (&WorkloadReconciler{}).getDeploymentsForWorkload(ctx, cl, workload)
+	require.NoError(t, err)
+
+	held, err := holdForDeploymentNameConflicts(ctx, cl, workload, desired)
+	require.NoError(t, err)
+	assert.False(t, held)
+	assert.Nil(t, apimeta.FindStatusCondition(workload.Status.Conditions, workloadConditionTypeAvailable))
 }
