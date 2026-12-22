@@ -18,6 +18,9 @@ import (
 	locationsv1alpha1 "go.miloapis.com/locations/api/v1alpha1"
 )
 
+// nameTestPlacement is the placement name the tests share.
+const nameTestPlacement = "ingress"
+
 // nameTestWorkload builds a workload with one placement per entry in
 // placements, each running at the given locations.
 func nameTestWorkload(name, uid string, placements map[string][]string) *computev1alpha.Workload {
@@ -117,7 +120,7 @@ func TestDeploymentNameConflicts_SameWorkloadTwoPlacements(t *testing.T) {
 	desired := []computev1alpha.WorkloadDeployment{
 		{
 			ObjectMeta: metav1.ObjectMeta{Name: "app-ingress-us-east", Namespace: workload.Namespace},
-			Spec:       computev1alpha.WorkloadDeploymentSpec{PlacementName: "ingress"},
+			Spec:       computev1alpha.WorkloadDeploymentSpec{PlacementName: nameTestPlacement},
 		},
 		{
 			ObjectMeta: metav1.ObjectMeta{Name: "app-ingress-us-east", Namespace: workload.Namespace},
@@ -138,7 +141,7 @@ func TestDeploymentNameConflicts_SameWorkloadTwoPlacements(t *testing.T) {
 func TestDeploymentNameConflicts_NoConflict(t *testing.T) {
 	t.Parallel()
 
-	workload := nameTestWorkload("app", "uid-app", map[string][]string{"ingress": {testLocationName}})
+	workload := nameTestWorkload("app", "uid-app", map[string][]string{nameTestPlacement: {testLocationName}})
 	r := &WorkloadReconciler{}
 
 	t.Run("name is free", func(t *testing.T) {
@@ -169,8 +172,8 @@ func TestDeploymentNameConflicts_NoConflict(t *testing.T) {
 func TestDeploymentNameConflicts_RecreatedWorkload(t *testing.T) {
 	t.Parallel()
 
-	old := nameTestWorkload("app", "uid-old", map[string][]string{"ingress": {testLocationName}})
-	recreated := nameTestWorkload("app", "uid-new", map[string][]string{"ingress": {testLocationName}})
+	old := nameTestWorkload("app", "uid-old", map[string][]string{nameTestPlacement: {testLocationName}})
+	recreated := nameTestWorkload("app", "uid-new", map[string][]string{nameTestPlacement: {testLocationName}})
 	cl := nameTestClient(t, ownedDeployment("app-ingress-"+testLocationName, old))
 	r := &WorkloadReconciler{}
 
@@ -230,7 +233,7 @@ func TestHoldForDeploymentNameConflicts_FreeNamesProceed(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
-	workload := nameTestWorkload("app", "uid-app", map[string][]string{"ingress": {testLocationName}})
+	workload := nameTestWorkload("app", "uid-app", map[string][]string{nameTestPlacement: {testLocationName}})
 	cl := nameTestClient(t, workload)
 	require.NoError(t, cl.Get(ctx, client.ObjectKeyFromObject(workload), workload))
 
