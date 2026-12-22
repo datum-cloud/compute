@@ -46,6 +46,9 @@ overrides:
   '@module-federation/dts-plugin>ws': ^8.23.0
   minimatch: 11.0.19
   glob: 14.0.9
+  # 8.0.1, which jsdom pulls in, has a denial of service in its low-surrogate
+  # handling (GHSA-wp8c-jm64-5g84). 8.1.1 fixes it.
+  parse5: ^8.1.1
   # 6.3.1, which @babel/core pulls in, was published without provenance after
   # earlier semver releases had it, so trustPolicy rejects it. 6.3.2 has it.
   semver@6: ^6.3.2
