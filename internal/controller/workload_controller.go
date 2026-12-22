@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 
 	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -45,6 +46,12 @@ import (
 const (
 	workloadControllerFinalizer    = "compute.datumapis.com/workload-controller"
 	workloadConditionTypeAvailable = "Available"
+
+	// deploymentNameConflictRetry is how long a workload waits before checking
+	// again whether a deployment name it needs has been freed. Nothing watched
+	// signals that: the other workload's deployment going away does not
+	// enqueue this one.
+	deploymentNameConflictRetry = time.Minute
 )
 
 // WorkloadReconciler reconciles a Workload object
@@ -213,6 +220,35 @@ func (r *WorkloadReconciler) Reconcile(ctx context.Context, req mcreconcile.Requ
 		}
 	}
 
+	// A deployment is named <workload>-<placement>-<location>, so different
+	// combinations can spell the same name. Writing to a deployment another
+	// workload owns would replace its spec, and the owner would write it back,
+	// so neither workload would keep a stable deployment. Orphans are removed
+	// above regardless; nothing is created or changed until the names differ.
+	conflicts, err := deploymentNameConflicts(ctx, cl.GetClient(), &workload, desired)
+	if err != nil {
+		return ctrl.Result{}, fmt.Errorf("failed checking deployment names: %w", err)
+	}
+	if len(conflicts) > 0 {
+		message := strings.Join(conflicts, "; ")
+		changed := apimeta.SetStatusCondition(&workload.Status.Conditions, metav1.Condition{
+			Type:               workloadConditionTypeAvailable,
+			Status:             metav1.ConditionFalse,
+			Reason:             computev1alpha.WorkloadReasonDeploymentNameConflict,
+			Message:            message,
+			ObservedGeneration: workload.Generation,
+		})
+
+		if changed {
+			if err := cl.GetClient().Status().Update(ctx, &workload); err != nil {
+				return ctrl.Result{}, fmt.Errorf("failed updating workload status: %w", err)
+			}
+		}
+
+		logger.Info("deployment names are already in use", "conflicts", message)
+		return ctrl.Result{RequeueAfter: deploymentNameConflictRetry}, nil
+	}
+
 	for _, desiredDeployment := range desired {
 		logger.Info("ensuring workload deployment", "deployment_name", desiredDeployment.Name)
 
@@ -251,6 +287,57 @@ func (r *WorkloadReconciler) Reconcile(ctx context.Context, req mcreconcile.Requ
 	}
 
 	return ctrl.Result{}, r.reconcileWorkloadStatus(ctx, cl.GetClient(), &workload, placementDeployments)
+}
+
+// deploymentNameConflicts reports each desired deployment whose name is
+// already taken: by another placement of the same workload, or by a deployment
+// the workload does not control. A deployment this workload controls is not a
+// conflict, since updating it is the normal case.
+//
+// A workload deleted and recreated under the same name is reported too while
+// the old deployments remain, because they belong to the old UID. Waiting for
+// them to go is safer than adopting a deployment that is being deleted.
+//
+// Two reconciles can still both see a free name and both try to create it.
+// The create the API server refuses fails that reconcile, and the next one
+// finds the winner here.
+func deploymentNameConflicts(
+	ctx context.Context,
+	c client.Reader,
+	workload *computev1alpha.Workload,
+	desired []computev1alpha.WorkloadDeployment,
+) ([]string, error) {
+	var conflicts []string
+	placementByName := make(map[string]string, len(desired))
+
+	for _, deployment := range desired {
+		if other, taken := placementByName[deployment.Name]; taken {
+			conflicts = append(conflicts, fmt.Sprintf(
+				"placements %q and %q both resolve to the deployment name %q",
+				other, deployment.Spec.PlacementName, deployment.Name,
+			))
+			continue
+		}
+		placementByName[deployment.Name] = deployment.Spec.PlacementName
+
+		var existing computev1alpha.WorkloadDeployment
+		key := client.ObjectKey{Namespace: deployment.Namespace, Name: deployment.Name}
+		if err := c.Get(ctx, key, &existing); err != nil {
+			if apierrors.IsNotFound(err) {
+				continue
+			}
+			return nil, fmt.Errorf("failed getting deployment %q: %w", deployment.Name, err)
+		}
+
+		if !metav1.IsControlledBy(&existing, workload) {
+			conflicts = append(conflicts, fmt.Sprintf(
+				"placement %q needs the deployment name %q, which belongs to another workload",
+				deployment.Spec.PlacementName, deployment.Name,
+			))
+		}
+	}
+
+	return conflicts, nil
 }
 
 func (r *WorkloadReconciler) reconcileWorkloadStatus(
