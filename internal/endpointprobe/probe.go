@@ -51,6 +51,9 @@ type Prober struct {
 	cfg  Config
 	dial Dialer
 	now  func() time.Time
+	// clientKey is the identity every probe dials with, so that the endpoint
+	// sees one returning client rather than a new one per probe.
+	clientKey ed25519.PrivateKey
 
 	mu        sync.Mutex
 	succeeded time.Time
@@ -65,7 +68,17 @@ func New(cfg Config) (*Prober, error) {
 	if cfg.Interval <= 0 || cfg.Timeout <= 0 {
 		return nil, errors.New("interval and timeout must be positive")
 	}
-	return &Prober{cfg: cfg, dial: consoleclient.Dial, now: time.Now, lastErr: errors.New("not probed yet")}, nil
+	_, clientKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		return nil, fmt.Errorf("generate client key: %w", err)
+	}
+	return &Prober{
+		cfg:       cfg,
+		dial:      consoleclient.Dial,
+		now:       time.Now,
+		clientKey: clientKey,
+		lastErr:   errors.New("not probed yet"),
+	}, nil
 }
 
 // Run probes the endpoint every interval until ctx ends.
@@ -107,13 +120,9 @@ func (p *Prober) reach(ctx context.Context) error {
 		return fmt.Errorf("endpoint key holds %d bytes, want %d", len(seed), ed25519.SeedSize)
 	}
 	endpointID := hex.EncodeToString(ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey))
-	_, clientKey, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		return err
-	}
 	ctx, cancel := context.WithTimeout(ctx, p.cfg.Timeout)
 	defer cancel()
-	conn, err := p.dial(ctx, clientKey, consoleclient.Connection{
+	conn, err := p.dial(ctx, p.clientKey, consoleclient.Connection{
 		EndpointID:          endpointID,
 		RelayURLs:           p.cfg.RelayURLs,
 		Target:              p.cfg.Target,
