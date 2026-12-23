@@ -115,6 +115,11 @@ func validateSandbox(
 			allErrs = append(allErrs, unsupported(containerPath.Child("envFrom"), capabilities, FeatureEnvFrom))
 		}
 
+		if HasContainerLimits(container) && !capabilities.Supports(FeatureContainerResourceLimits) {
+			allErrs = append(allErrs, unsupported(containerPath.Child("resources", "limits"),
+				capabilities, FeatureContainerResourceLimits))
+		}
+
 		// Capabilities are the only security option checked against the class.
 		// A class publishes a default for privilege escalation and the seccomp
 		// profile but no limit on either, so neither is refused here whatever the
@@ -130,6 +135,12 @@ func validateSandbox(
 	}
 
 	return allErrs
+}
+
+// HasContainerLimits reports whether a container caps any resource. Requests
+// are not counted, because admission rejects them on every class.
+func HasContainerLimits(container computev1alpha.SandboxContainer) bool {
+	return container.Resources != nil && len(container.Resources.Limits) > 0
 }
 
 // validateSandboxSysctls checks every exact name/value pair against the class's

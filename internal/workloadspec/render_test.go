@@ -10,6 +10,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 	authorizationv1 "k8s.io/api/authorization/v1"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	k8sruntime "k8s.io/apimachinery/pkg/runtime"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
@@ -107,7 +108,7 @@ func TestRenderMinimalSandbox(t *testing.T) {
 		t.Errorf("instanceType = %q, want %q", got, want)
 	}
 	if spec.Runtime.Resources.Requests != nil {
-		t.Error("runtime.resources.requests must stay unset: the webhook rejects it as not implemented")
+		t.Error("runtime.resources.requests must stay unset: the webhook rejects instance-level requests")
 	}
 	if spec.Runtime.VirtualMachine != nil {
 		t.Error("virtualMachine set on a sandbox render")
@@ -121,7 +122,7 @@ func TestRenderMinimalSandbox(t *testing.T) {
 		t.Errorf("image = %q, want %q", got, want)
 	}
 	if containers[0].Resources != nil {
-		t.Error("containers[0].resources must stay unset: the webhook rejects it as not implemented")
+		t.Error("containers[0].resources must stay unset without ContainerLimits, so the container shares the whole instance type")
 	}
 
 	placements := w.Spec.Placements
@@ -134,6 +135,32 @@ func TestRenderMinimalSandbox(t *testing.T) {
 	if got, want := placements[0].ScaleSettings.InstanceManagementPolicy,
 		computev1alpha.OrderedReadyInstanceManagementPolicyType; got != want {
 		t.Errorf("instanceManagementPolicy = %q, want %q", got, want)
+	}
+}
+
+// TestRenderContainerLimits verifies that limits reach the sandbox container
+// as limits only. The webhook rejects container requests.
+func TestRenderContainerLimits(t *testing.T) {
+	w := mustRender(t, validInput(func(in *Input) {
+		in.ContainerLimits = corev1.ResourceList{
+			corev1.ResourceCPU:    resource.MustParse("500m"),
+			corev1.ResourceMemory: resource.MustParse("512Mi"),
+		}
+	}))
+
+	resources := w.Spec.Template.Spec.Runtime.Sandbox.Containers[0].Resources
+	if resources == nil {
+		t.Fatal("containers[0].resources is unset, want the given limits")
+	}
+	want := corev1.ResourceList{
+		corev1.ResourceCPU:    resource.MustParse("500m"),
+		corev1.ResourceMemory: resource.MustParse("512Mi"),
+	}
+	if diff := cmp.Diff(want, resources.Limits); diff != "" {
+		t.Errorf("limits mismatch (-want +got):\n%s", diff)
+	}
+	if resources.Requests != nil {
+		t.Error("containers[0].resources.requests must stay unset: the webhook rejects container requests")
 	}
 }
 
@@ -528,6 +555,30 @@ func TestRenderErrors(t *testing.T) {
 		"env on a vm": {
 			input:    vmInput(func(in *Input) { in.Env = []EnvVar{{Name: testEnvLiteral, Value: "b"}} }),
 			wantPath: "env",
+		},
+		"container limits on a vm": {
+			input: vmInput(func(in *Input) {
+				in.ContainerLimits = corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("512Mi")}
+			}),
+			wantPath: "containerLimits",
+		},
+		"an unsupported container limit": {
+			input: validInput(func(in *Input) {
+				in.ContainerLimits = corev1.ResourceList{"nvidia.com/gpu": resource.MustParse("1")}
+			}),
+			wantPath: "containerLimits[nvidia.com/gpu]",
+		},
+		"a zero container limit": {
+			input: validInput(func(in *Input) {
+				in.ContainerLimits = corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("0")}
+			}),
+			wantPath: "containerLimits[cpu]",
+		},
+		"a container memory limit below 1Mi": {
+			input: validInput(func(in *Input) {
+				in.ContainerLimits = corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("512Ki")}
+			}),
+			wantPath: "containerLimits[memory]",
 		},
 	}
 

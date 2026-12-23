@@ -1194,7 +1194,12 @@ take precedence.<br/>
         <td><b><a href="#workloadspectemplatespecruntimesandboxcontainersindexresources">resources</a></b></td>
         <td>object</td>
         <td>
-          The resource requirements for the container, such as CPU, memory, and GPUs.<br/>
+          Caps on the CPU and memory this container may use. The instance type sets
+the instance's total CPU and memory, and by default every container
+shares all of it. Set limits on a container to keep it from using more
+than its share, for example to cap helper containers so the main
+container keeps the rest. The runtime class must support per-container
+resource limits.<br/>
         </td>
         <td>false</td>
       </tr><tr>
@@ -1716,7 +1721,12 @@ If not specified, this field defaults to TCP.<br/>
 
 
 
-The resource requirements for the container, such as CPU, memory, and GPUs.
+Caps on the CPU and memory this container may use. The instance type sets
+the instance's total CPU and memory, and by default every container
+shares all of it. Set limits on a container to keep it from using more
+than its share, for example to cap helper containers so the main
+container keeps the rest. The runtime class must support per-container
+resource limits.
 
 <table>
     <thead>
@@ -1731,14 +1741,18 @@ The resource requirements for the container, such as CPU, memory, and GPUs.
         <td><b>limits</b></td>
         <td>map[string]int or string</td>
         <td>
-          Limits describes the maximum amount of compute resources allowed.<br/>
+          Limits caps the CPU and memory the container may use. The supported keys
+are cpu, at least 1m, and memory, at least 1Mi. Set either or both, on
+any of the instance's containers. For each resource, the limits across
+all containers must not exceed the instance type.<br/>
         </td>
         <td>false</td>
       </tr><tr>
         <td><b>requests</b></td>
         <td>map[string]int or string</td>
         <td>
-          Requests describes the minimum amount of compute resources required.<br/>
+          Requests is not supported. The platform sets each container's requests
+from the instance type, and a workload that sets requests is rejected.<br/>
         </td>
         <td>false</td>
       </tr></tbody>

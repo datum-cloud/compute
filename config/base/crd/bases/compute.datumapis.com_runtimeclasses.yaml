@@ -118,6 +118,7 @@ spec:
                       - exec
                       - execTerminal
                       - gracefulTermination
+                      - containerResourceLimits
                       type: string
                     maxItems: 32
                     type: array

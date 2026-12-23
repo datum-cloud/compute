@@ -2648,8 +2648,8 @@ func TestReconcileInstanceReadyCondition_ProviderSubConditionSurfacing(t *testin
 	}
 }
 
-// TestResolveInstanceResources verifies the three-tier sizing precedence:
-// explicit container Limits > instance-level Requests > instanceType catalog.
+// TestResolveInstanceResources verifies the sizing precedence: the instance
+// type, then instance-level Requests, then complete container Limits.
 func TestResolveInstanceResources(t *testing.T) {
 	// d1Standard2 is the canonical catalog entry for datumcloud-d1-standard-2
 	// (1 vCPU = 1000 millicores, 2 GiB = 2048 MiB) — the platform-declared quota
@@ -2657,6 +2657,9 @@ func TestResolveInstanceResources(t *testing.T) {
 	const (
 		d1CPUMillicores = int64(1000)
 		d1MemMiB        = int64(2048)
+
+		sidecarName  = "sidecar"
+		sidecarImage = "test/sidecar:latest"
 	)
 
 	cpu500m := resource.MustParse("500m")
@@ -2699,9 +2702,9 @@ func TestResolveInstanceResources(t *testing.T) {
 			wantResolved: true,
 		},
 		{
-			// Explicit container Limits take precedence over the catalog so that
-			// a workload with custom sizing is accounted at its actual footprint.
-			name: "explicit container limits override catalog",
+			// Container limits divide the instance type rather than replace it,
+			// so the claim charges the whole type even when they sum lower.
+			name: "instance type wins over complete container limits",
 			instance: &computev1alpha.Instance{
 				Spec: computev1alpha.InstanceSpec{
 					Runtime: computev1alpha.InstanceRuntimeSpec{
@@ -2716,8 +2719,8 @@ func TestResolveInstanceResources(t *testing.T) {
 									Resources: makeContainerResources(cpu500m, mem256Mi),
 								},
 								{
-									Name:      "sidecar",
-									Image:     "test/sidecar:latest",
+									Name:      sidecarName,
+									Image:     sidecarImage,
 									Resources: makeContainerResources(cpu500m, mem256Mi),
 								},
 							},
@@ -2725,10 +2728,114 @@ func TestResolveInstanceResources(t *testing.T) {
 					},
 				},
 			},
-			// Two containers each contributing 500m CPU + 256 MiB → 1000m + 512 MiB.
+			wantCPU:      d1CPUMillicores,
+			wantMem:      d1MemMiB,
+			wantResolved: true,
+		},
+		{
+			// With no instance type to charge, complete container limits are the
+			// only sizing signal left.
+			name: "container limits size an instance that names an unknown type",
+			instance: &computev1alpha.Instance{
+				Spec: computev1alpha.InstanceSpec{
+					Runtime: computev1alpha.InstanceRuntimeSpec{
+						Resources: computev1alpha.InstanceRuntimeResources{
+							InstanceType: "datumcloud-unknown-type-99",
+						},
+						Sandbox: &computev1alpha.SandboxRuntime{
+							Containers: []computev1alpha.SandboxContainer{
+								{
+									Name:      testContainerName,
+									Image:     testContainerImage,
+									Resources: makeContainerResources(cpu500m, mem256Mi),
+								},
+								{
+									Name:      sidecarName,
+									Image:     sidecarImage,
+									Resources: makeContainerResources(cpu500m, mem256Mi),
+								},
+							},
+						},
+					},
+				},
+			},
 			wantCPU:      1000,
 			wantMem:      512,
 			wantResolved: true,
+		},
+		{
+			// Instance-level requests come before container limits when no type
+			// resolves.
+			name: "instance-level requests win over container limits without a type",
+			instance: &computev1alpha.Instance{
+				Spec: computev1alpha.InstanceSpec{
+					Runtime: computev1alpha.InstanceRuntimeSpec{
+						Resources: computev1alpha.InstanceRuntimeResources{
+							Requests: corev1.ResourceList{
+								corev1.ResourceCPU:    cpu1,
+								corev1.ResourceMemory: mem512Mi,
+							},
+						},
+						Sandbox: &computev1alpha.SandboxRuntime{
+							Containers: []computev1alpha.SandboxContainer{
+								{
+									Name:      testContainerName,
+									Image:     testContainerImage,
+									Resources: makeContainerResources(cpu500m, mem256Mi),
+								},
+							},
+						},
+					},
+				},
+			},
+			wantCPU:      1000,
+			wantMem:      512,
+			wantResolved: true,
+		},
+		{
+			// Instance-level requests do not override a named type.
+			name: "instance type wins over instance-level requests",
+			instance: &computev1alpha.Instance{
+				Spec: computev1alpha.InstanceSpec{
+					Runtime: computev1alpha.InstanceRuntimeSpec{
+						Resources: computev1alpha.InstanceRuntimeResources{
+							InstanceType: instanceTypeD1Standard2,
+							Requests: corev1.ResourceList{
+								corev1.ResourceCPU:    cpu500m,
+								corev1.ResourceMemory: mem256Mi,
+							},
+						},
+					},
+				},
+			},
+			wantCPU:      d1CPUMillicores,
+			wantMem:      d1MemMiB,
+			wantResolved: true,
+		},
+		{
+			// A container without both limits leaves the sum incomplete, which
+			// would under-claim, so nothing is resolved.
+			name: "incomplete container limits without a type: unresolved",
+			instance: &computev1alpha.Instance{
+				Spec: computev1alpha.InstanceSpec{
+					Runtime: computev1alpha.InstanceRuntimeSpec{
+						Sandbox: &computev1alpha.SandboxRuntime{
+							Containers: []computev1alpha.SandboxContainer{
+								{
+									Name:      testContainerName,
+									Image:     testContainerImage,
+									Resources: makeContainerResources(cpu500m, mem256Mi),
+								},
+								{
+									Name:  sidecarName,
+									Image: sidecarImage,
+								},
+							},
+						},
+					},
+				},
+			},
+			wantResolved: false,
 		},
 		{
 			// A single container with full cpu+memory Limits; no instanceType needed.
@@ -2929,6 +3036,63 @@ func TestResolveInstanceResourcesFromPublishedType(t *testing.T) {
 	assert.True(t, resolved, "a zero CPU type falls through to the hardcoded catalog, which resolves d1-standard-2")
 	assert.Equal(t, int64(1000), cpu)
 	assert.Equal(t, int64(2048), mem)
+}
+
+// TestResolveInstanceResourcesPublishedTypeWinsOverContainerLimits covers the
+// customer case that motivated per-container limits: helpers capped so the
+// main container keeps the rest. Every container sets both limits, and they
+// sum far below the type, yet quota must charge the whole type.
+func TestResolveInstanceResourcesPublishedTypeWinsOverContainerLimits(t *testing.T) {
+	const videoType = "datumcloud-video-project-cl5ft-16"
+
+	helper := func(name string) computev1alpha.SandboxContainer {
+		return computev1alpha.SandboxContainer{
+			Name:  name,
+			Image: "ghcr.io/acme/" + name + ":1.0.0",
+			Resources: &computev1alpha.ContainerResourceRequirements{
+				Limits: corev1.ResourceList{
+					corev1.ResourceCPU:    resource.MustParse("500m"),
+					corev1.ResourceMemory: resource.MustParse("512Mi"),
+				},
+			},
+		}
+	}
+	media := helper("media")
+	media.Resources.Limits[corev1.ResourceCPU] = resource.MustParse("2")
+	media.Resources.Limits[corev1.ResourceMemory] = resource.MustParse("4Gi")
+
+	instance := &computev1alpha.Instance{
+		Spec: computev1alpha.InstanceSpec{
+			Runtime: computev1alpha.InstanceRuntimeSpec{
+				Resources: computev1alpha.InstanceRuntimeResources{InstanceType: videoType},
+				Sandbox: &computev1alpha.SandboxRuntime{
+					Containers: []computev1alpha.SandboxContainer{
+						media, helper("studio"), helper("moq-relay"), helper("srt-relay"), helper("router"),
+					},
+				},
+			},
+		},
+	}
+
+	reader := func(_ context.Context, name string) (*computev1alpha.InstanceType, error) {
+		if name != videoType {
+			return nil, nil
+		}
+		return &computev1alpha.InstanceType{
+			Spec: computev1alpha.InstanceTypeSpec{
+				Resources: computev1alpha.InstanceTypeResources{
+					CPU:    resource.MustParse("16"),
+					Memory: resource.MustParse("32Gi"),
+				},
+			},
+		}, nil
+	}
+
+	cpu, mem, resolved, err := resolveInstanceResources(context.Background(), instance, reader)
+	require.NoError(t, err)
+	assert.True(t, resolved)
+	assert.Equal(t, int64(16000), cpu, "quota must charge the instance type's CPU, not the 4000m the limits sum to")
+	assert.Equal(t, int64(32768), mem, "quota must charge the instance type's memory, not the 6Gi the limits sum to")
 }
 
 // instanceTypeFromTestScheme builds the InstanceType object the published-type

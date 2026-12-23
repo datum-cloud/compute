@@ -499,6 +499,12 @@ func buildVolumeMounts(container *computev1alpha.SandboxContainer) []corev1.Volu
 //  2. The instance type catalog entry, which is the sizing quota accounted for.
 //  3. A default, which is defaultMemoryMiB for memory and nothing for CPU. An
 //     invented CPU limit would throttle an instance at a value no one chose.
+//
+// Every container without an explicit limit receives the whole instance type,
+// so a multi-container instance asks for more than its type in total. A
+// provider whose containers share the instance type must size the Pod as a
+// whole and drop these per-container defaults, as the Kata provider does with
+// Pod-level resources.
 func ContainerResources(
 	instance *computev1alpha.Instance,
 	container *computev1alpha.SandboxContainer,

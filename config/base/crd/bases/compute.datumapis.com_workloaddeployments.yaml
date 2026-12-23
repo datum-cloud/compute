@@ -822,8 +822,13 @@ spec:
                                       - name
                                       x-kubernetes-list-type: map
                                     resources:
-                                      description: The resource requirements for the
-                                        container, such as CPU, memory, and GPUs.
+                                      description: |-
+                                        Caps on the CPU and memory this container may use. The instance type sets
+                                        the instance's total CPU and memory, and by default every container
+                                        shares all of it. Set limits on a container to keep it from using more
+                                        than its share, for example to cap helper containers so the main
+                                        container keeps the rest. The runtime class must support per-container
+                                        resource limits.
                                       properties:
                                         limits:
                                           additionalProperties:
@@ -832,8 +837,11 @@ spec:
                                             - type: string
                                             pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                                             x-kubernetes-int-or-string: true
-                                          description: Limits describes the maximum
-                                            amount of compute resources allowed.
+                                          description: |-
+                                            Limits caps the CPU and memory the container may use. The supported keys
+                                            are cpu, at least 1m, and memory, at least 1Mi. Set either or both, on
+                                            any of the instance's containers. For each resource, the limits across
+                                            all containers must not exceed the instance type.
                                           type: object
                                         requests:
                                           additionalProperties:
@@ -842,8 +850,9 @@ spec:
                                             - type: string
                                             pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                                             x-kubernetes-int-or-string: true
-                                          description: Requests describes the minimum
-                                            amount of compute resources required.
+                                          description: |-
+                                            Requests is not supported. The platform sets each container's requests
+                                            from the instance type, and a workload that sets requests is rejected.
                                           type: object
                                       type: object
                                     securityContext:
