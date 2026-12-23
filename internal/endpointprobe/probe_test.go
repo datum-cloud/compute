@@ -23,6 +23,7 @@ import (
 	"github.com/tmc/go-iroh/relay"
 	"github.com/tmc/go-iroh/relayserver"
 
+	"go.datum.net/compute/internal/consoleclient"
 	"go.datum.net/compute/internal/consolesession"
 )
 
@@ -200,5 +201,56 @@ func TestStaleSuccessIsNotTrusted(t *testing.T) {
 	p.now = func() time.Time { return now }
 	if p.Ready() == nil {
 		t.Fatal("a success older than three intervals was trusted")
+	}
+}
+
+func TestEveryProbeUsesOneClientIdentity(t *testing.T) {
+	keyFile := filepath.Join(t.TempDir(), "0")
+	if err := os.WriteFile(keyFile, make([]byte, ed25519.SeedSize), 0o400); err != nil {
+		t.Fatal(err)
+	}
+	newRecorded := func(seen *[]ed25519.PrivateKey) *Prober {
+		p := newProber(t, keyFile, []string{"http://127.0.0.1:1"}, "agent:7777")
+		p.dial = func(_ context.Context, k ed25519.PrivateKey, _ consoleclient.Connection) (net.Conn, error) {
+			*seen = append(*seen, k)
+			conn, _ := net.Pipe()
+			return conn, nil
+		}
+		return p
+	}
+
+	var first, second []ed25519.PrivateKey
+	p, other := newRecorded(&first), newRecorded(&second)
+	for range 3 {
+		p.probe(context.Background())
+	}
+	other.probe(context.Background())
+	if err := p.Ready(); err != nil {
+		t.Fatal(err)
+	}
+
+	for i, k := range first {
+		if !k.Equal(first[0]) {
+			t.Errorf("probe %d dialed with a new client identity", i+1)
+		}
+	}
+	if second[0].Equal(first[0]) {
+		t.Error("two probers share a client identity, so a relay could not route to both at once")
+	}
+}
+
+func TestStaysReadyOverRepeatedProbes(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	published := startRelay(t)
+	target := startAgent(t)
+	keyFile := startEndpoint(ctx, t, published, target)
+
+	p := newProber(t, keyFile, []string{published}, target)
+	for i := range 5 {
+		p.probe(ctx)
+		if err := p.Ready(); err != nil {
+			t.Fatalf("probe %d: Ready() = %v, want the endpoint reachable under a reused identity", i+1, err)
+		}
 	}
 }
