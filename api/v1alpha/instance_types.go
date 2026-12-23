@@ -222,7 +222,12 @@ type SandboxContainer struct {
 	// +kubebuilder:validation:Optional
 	EnvFrom []EnvFromSource `json:"envFrom,omitempty"`
 
-	// The resource requirements for the container, such as CPU, memory, and GPUs.
+	// Caps on the CPU and memory this container may use. The instance type sets
+	// the instance's total CPU and memory, and by default every container
+	// shares all of it. Set limits on a container to keep it from using more
+	// than its share, for example to cap helper containers so the main
+	// container keeps the rest. The runtime class must support per-container
+	// resource limits.
 	//
 	// +kubebuilder:validation:Optional
 	Resources *ContainerResourceRequirements `json:"resources,omitempty"`
@@ -394,13 +399,24 @@ type SecretEnvSource struct {
 	Optional *bool `json:"optional,omitempty"`
 }
 
+// ContainerResourceRequirements divides an instance's CPU and memory among its
+// containers.
+//
+// The instance type is the instance's whole budget, and quota and billing
+// always charge for the instance type. A container without a limit can use
+// whatever the instance has. A limit caps one container, and the limits set
+// across all containers may not add up to more than the instance type.
 type ContainerResourceRequirements struct {
-	// Limits describes the maximum amount of compute resources allowed.
+	// Limits caps the CPU and memory the container may use. The supported keys
+	// are cpu, at least 1m, and memory, at least 1Mi. Set either or both, on
+	// any of the instance's containers. For each resource, the limits across
+	// all containers must not exceed the instance type.
 	//
 	// +kubebuilder:validation:Optional
 	Limits corev1.ResourceList `json:"limits,omitempty"`
 
-	// Requests describes the minimum amount of compute resources required.
+	// Requests is not supported. The platform sets each container's requests
+	// from the instance type, and a workload that sets requests is rejected.
 	//
 	// +kubebuilder:validation:Optional
 	Requests corev1.ResourceList `json:"requests,omitempty"`

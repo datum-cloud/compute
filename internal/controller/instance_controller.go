@@ -1683,19 +1683,20 @@ func instanceTypeReaderFromClient(c client.Client) instanceTypeReader {
 }
 
 // resolveInstanceResources determines the vCPU and memory amounts to claim
-// for an instance. Explicit sizing always takes precedence over the instance
-// type catalog, so a workload that overrides container limits is accounted at
-// its actual resource footprint rather than the catalog baseline.
+// for an instance. The instance type is the instance's whole budget, and its
+// containers divide it with their limits, so a named type always sizes the
+// claim even when the containers' limits add up to less.
 //
 // Precedence order:
-//  1. Sandbox container Limits (sum across all containers) — all containers
-//     must have both cpu and memory Limits for this path to succeed.
-//  2. Instance-level Resources.Requests — both cpu and memory must be present.
-//  3. The published InstanceType object the instance selects, when its name is
+//  1. The published InstanceType object the instance selects, when its name is
 //     non-empty and a reader is available.
-//  4. The hardcoded instancetype catalog, which every consumer imports so the
+//  2. The hardcoded instancetype catalog, which every consumer imports so the
 //     claimed amounts match what the provider runs. This covers old installs
 //     and a type not yet projected into the cell.
+//  3. Instance-level Resources.Requests, both cpu and memory. Reached only when
+//     no type is named or the named type resolves from neither catalog.
+//  4. Sandbox container Limits summed across all containers, reached under the
+//     same condition. Every container must set both cpu and memory Limits.
 //
 // Returns (0, 0, false, nil) when none of the above yield a complete sizing, so
 // the caller falls back to claiming only the instance count. A failed
@@ -1704,41 +1705,7 @@ func instanceTypeReaderFromClient(c client.Client) instanceTypeReader {
 func resolveInstanceResources(ctx context.Context, instance *computev1alpha.Instance, readInstanceType instanceTypeReader) (cpuMillicores int64, memMiB int64, resolved bool, err error) {
 	rt := instance.Spec.Runtime
 
-	// Path 1: explicit per-container Limits — most specific, wins if fully set.
-	if rt.Sandbox != nil {
-		var totalCPU resource.Quantity
-		var totalMem resource.Quantity
-		allSet := true
-		for _, c := range rt.Sandbox.Containers {
-			if c.Resources == nil || c.Resources.Limits == nil {
-				allSet = false
-				break
-			}
-			cpu, hasCPU := c.Resources.Limits[corev1.ResourceCPU]
-			mem, hasMem := c.Resources.Limits[corev1.ResourceMemory]
-			if !hasCPU || !hasMem {
-				allSet = false
-				break
-			}
-			totalCPU.Add(cpu)
-			totalMem.Add(mem)
-		}
-		if allSet && len(rt.Sandbox.Containers) > 0 {
-			return totalCPU.MilliValue(), totalMem.Value() / (1024 * 1024), true, nil
-		}
-		// Containers exist but limits are incomplete — fall through so the
-		// instance-level Requests and instance type catalog paths can still
-		// yield a sizing.
-	}
-
-	// Path 2: instance-level resource requests.
-	cpu, hasCPU := rt.Resources.Requests[corev1.ResourceCPU]
-	mem, hasMem := rt.Resources.Requests[corev1.ResourceMemory]
-	if hasCPU && hasMem {
-		return cpu.MilliValue(), mem.Value() / (1024 * 1024), true, nil
-	}
-
-	// Path 3: the InstanceType object the owning project publishes for the
+	// Path 1: the InstanceType object the owning project publishes for the
 	// selected name.
 	if readInstanceType != nil && rt.Resources.InstanceType != "" {
 		t, rerr := readInstanceType(ctx, rt.Resources.InstanceType)
@@ -1764,12 +1731,37 @@ func resolveInstanceResources(ctx context.Context, instance *computev1alpha.Inst
 	// single source — the published catalog — and could otherwise drift from the
 	// footprint compute claims against quota.
 
-	// Path 4: hardcoded instance type catalog — handles the typical production
-	// case where instanceType is the only sizing signal and no explicit limits
-	// are set. The providers that run the instance share this catalog, so the
-	// claimed amounts match the amounts the instance receives.
+	// Path 2: hardcoded instance type catalog. The providers that run the
+	// instance share this catalog, so the claimed amounts match the amounts the
+	// instance receives.
 	if sizing, ok := instancetype.Lookup(rt.Resources.InstanceType); ok {
 		return sizing.CPUMillicores, sizing.MemoryMiB, true, nil
+	}
+
+	// Path 3: instance-level resource requests.
+	cpu, hasCPU := rt.Resources.Requests[corev1.ResourceCPU]
+	mem, hasMem := rt.Resources.Requests[corev1.ResourceMemory]
+	if hasCPU && hasMem {
+		return cpu.MilliValue(), mem.Value() / (1024 * 1024), true, nil
+	}
+
+	// Path 4: per-container Limits, only when every container sets both.
+	if rt.Sandbox != nil && len(rt.Sandbox.Containers) > 0 {
+		var totalCPU resource.Quantity
+		var totalMem resource.Quantity
+		for _, c := range rt.Sandbox.Containers {
+			if c.Resources == nil {
+				return 0, 0, false, nil
+			}
+			cpu, hasCPU := c.Resources.Limits[corev1.ResourceCPU]
+			mem, hasMem := c.Resources.Limits[corev1.ResourceMemory]
+			if !hasCPU || !hasMem {
+				return 0, 0, false, nil
+			}
+			totalCPU.Add(cpu)
+			totalMem.Add(mem)
+		}
+		return totalCPU.MilliValue(), totalMem.Value() / (1024 * 1024), true, nil
 	}
 
 	return 0, 0, false, nil

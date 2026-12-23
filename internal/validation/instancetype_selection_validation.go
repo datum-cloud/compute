@@ -3,6 +3,10 @@
 package validation
 
 import (
+	"fmt"
+
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 	"k8s.io/apimachinery/pkg/util/validation/field"
 
 	computev1alpha "go.datum.net/compute/api/v1alpha"
@@ -85,4 +89,138 @@ func storedInstanceType(old *computev1alpha.Workload) string {
 		return ""
 	}
 	return old.Spec.Template.Spec.Runtime.Resources.InstanceType
+}
+
+// validateContainerLimitsWithinInstanceType rejects container limits that, for
+// a resource, add up to more than the instance type provides. The instance type
+// is the instance's whole budget and what quota charges, so limits can only
+// divide it, never extend it.
+//
+// The budget comes from the same sources the quota claim sizes from: the
+// published InstanceType, then the hardcoded catalog. An empty selection runs
+// on the hardcoded fallback type. When neither source knows the type, as with
+// a gate-on type that validateInstanceTypeSelection already rejects or a
+// stored type the catalog stopped serving, only the per-container rules in
+// validateContainerResources apply.
+//
+// fieldPath is the path of the instance spec being validated.
+func validateContainerLimitsWithinInstanceType(
+	spec computev1alpha.InstanceSpec,
+	fieldPath *field.Path,
+	opts WorkloadValidationOptions,
+) field.ErrorList {
+	sandbox := spec.Runtime.Sandbox
+	if sandbox == nil {
+		return nil
+	}
+
+	// A workload stored with these limits was admitted against the same type,
+	// and the type cannot change on update. Checking it again could only
+	// wedge a workload whose type was resized since.
+	selected := spec.Runtime.Resources.InstanceType
+	if opts.OldWorkload != nil && selected == storedInstanceType(opts.OldWorkload) &&
+		containerResourcesUnchanged(sandbox.Containers, opts.OldWorkload) {
+		return nil
+	}
+
+	typeName := selected
+	if typeName == "" {
+		typeName = instancetype.D1Standard2
+	}
+	budget, ok := instanceTypeBudget(typeName, opts.InstanceTypes)
+	if !ok {
+		return nil
+	}
+
+	allErrs := field.ErrorList{}
+	containersPath := fieldPath.Child("runtime", "sandbox", "containers")
+	for _, name := range []corev1.ResourceName{corev1.ResourceCPU, corev1.ResourceMemory} {
+		total := budget[name]
+		used := resource.Quantity{Format: total.Format}
+		for i, container := range sandbox.Containers {
+			if container.Resources == nil {
+				continue
+			}
+			limit, set := container.Resources.Limits[name]
+			// validateContainerResources reports a non-positive limit.
+			if !set || limit.Sign() <= 0 {
+				continue
+			}
+
+			remaining := total.DeepCopy()
+			remaining.Sub(used)
+			used.Add(limit)
+			if used.Cmp(total) <= 0 {
+				continue
+			}
+
+			// Report once per resource, on the container that crosses the
+			// budget, so the customer sees how much is left for it.
+			allErrs = append(allErrs, field.Invalid(
+				containersPath.Index(i).Child("resources", "limits").Key(string(name)),
+				limit.String(),
+				containerLimitOverBudgetMessage(name, container.Name, limit, typeName, total, remaining),
+			))
+			break
+		}
+	}
+
+	return allErrs
+}
+
+// containerLimitOverBudgetMessage explains a limit that does not fit in what
+// the instance type has left after the containers before it.
+func containerLimitOverBudgetMessage(
+	name corev1.ResourceName,
+	container string,
+	limit resource.Quantity,
+	typeName string,
+	total, remaining resource.Quantity,
+) string {
+	left := "only " + remaining.String()
+	if remaining.Sign() <= 0 {
+		left = "none"
+	}
+	return fmt.Sprintf(
+		"container %q asks for %s of %s, but instance type %q provides %s and the limits on the containers before it leave %s",
+		container, limit.String(), name, typeName, total.String(), left)
+}
+
+// instanceTypeBudget returns the CPU and memory an instance type provides.
+func instanceTypeBudget(name string, catalog instancetypecatalog.Catalog) (corev1.ResourceList, bool) {
+	if published := catalog.Find(name); published != nil {
+		cpu, memory := published.Spec.Resources.CPU, published.Spec.Resources.Memory
+		// A type published with a zero dimension is invalid; the quota claim
+		// skips it the same way.
+		if cpu.Sign() > 0 && memory.Sign() > 0 {
+			return corev1.ResourceList{
+				corev1.ResourceCPU:    cpu.DeepCopy(),
+				corev1.ResourceMemory: memory.DeepCopy(),
+			}, true
+		}
+	}
+
+	if sizing, ok := instancetype.Lookup(name); ok {
+		return corev1.ResourceList{
+			corev1.ResourceCPU:    *resource.NewMilliQuantity(sizing.CPUMillicores, resource.DecimalSI),
+			corev1.ResourceMemory: *resource.NewQuantity(sizing.MemoryMiB*1024*1024, resource.BinarySI),
+		}, true
+	}
+
+	return nil, false
+}
+
+// containerResourcesUnchanged reports whether every container carries the
+// resources the stored workload holds for it.
+func containerResourcesUnchanged(containers []computev1alpha.SandboxContainer, old *computev1alpha.Workload) bool {
+	stored := storedContainerResources(old)
+	for _, container := range containers {
+		if container.Resources == nil {
+			continue
+		}
+		if !unchangedContainerResources(container, stored) {
+			return false
+		}
+	}
+	return true
 }

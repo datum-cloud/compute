@@ -55,6 +55,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 	apimachineryvalidation "k8s.io/apimachinery/pkg/api/validation"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
@@ -153,6 +154,14 @@ type Input struct {
 	// Env are environment variables set on the sandbox container. Ignored for
 	// a VM, which has no container to set them on.
 	Env []EnvVar
+
+	// ContainerLimits caps the sandbox container's cpu and memory below the
+	// instance type, which the container otherwise uses in full. Quota still
+	// charges the whole instance type. Only cpu and memory are accepted.
+	// Whether the limits fit the instance type, and whether the runtime class
+	// can honor them, is left to the server, which holds both catalogs. A VM
+	// has no container to cap, so it must be empty for a VM.
+	ContainerLimits corev1.ResourceList
 
 	// ConfigMounts project a ConfigMap or Secret into the instance's
 	// filesystem. Each becomes a volume plus an attachment on the container
@@ -389,8 +398,8 @@ func buildTemplate(in Input, volumes []plannedVolume) computev1alpha.InstanceTem
 		},
 		Spec: computev1alpha.InstanceSpec{
 			Runtime: computev1alpha.InstanceRuntimeSpec{
-				// `requests` is left unset: adjustments to an instance type's
-				// resources are rejected as not implemented.
+				// `requests` is left unset: the server rejects instance-level
+				// requests, because the instance type alone sizes the instance.
 				Resources: computev1alpha.InstanceRuntimeResources{
 					InstanceType: in.InstanceType,
 				},
@@ -424,15 +433,21 @@ func buildTemplate(in Input, volumes []plannedVolume) computev1alpha.InstanceTem
 }
 
 func buildContainer(in Input, volumes []plannedVolume) computev1alpha.SandboxContainer {
-	return computev1alpha.SandboxContainer{
-		Name:  ContainerName,
-		Image: in.Image,
-		// `resources` is left unset: per-container resource requirements are
-		// rejected as not implemented, and the instance type carries the shape.
+	container := computev1alpha.SandboxContainer{
+		Name:              ContainerName,
+		Image:             in.Image,
 		Env:               buildEnv(in.Env),
 		Ports:             buildPorts(in.Ports),
 		VolumeAttachments: attachments(volumes),
 	}
+	// Only limits are emitted. The server rejects container requests because
+	// the platform derives them from the instance type.
+	if len(in.ContainerLimits) > 0 {
+		container.Resources = &computev1alpha.ContainerResourceRequirements{
+			Limits: in.ContainerLimits.DeepCopy(),
+		}
+	}
+	return container
 }
 
 func attachments(volumes []plannedVolume) []computev1alpha.VolumeAttachment {
@@ -674,6 +689,7 @@ func validate(in Input, volumes []plannedVolume) field.ErrorList {
 	allErrs = append(allErrs, validatePlacements(in.Placements)...)
 	allErrs = append(allErrs, validatePorts(in.Ports)...)
 	allErrs = append(allErrs, validateEnv(in.Env)...)
+	allErrs = append(allErrs, validateContainerLimits(in.ContainerLimits)...)
 	allErrs = append(allErrs, validateMounts(in.ConfigMounts, volumes)...)
 
 	return allErrs
@@ -713,8 +729,47 @@ func validateRuntime(in Input) field.ErrorList {
 		allErrs = append(allErrs, field.Forbidden(field.NewPath("env"),
 			"a virtual machine has no container to set environment variables on"))
 	}
+	if len(in.ContainerLimits) > 0 {
+		allErrs = append(allErrs, field.Forbidden(field.NewPath("containerLimits"),
+			"a virtual machine has no container to cap; its instance type sets its size"))
+	}
 
 	return append(allErrs, validateSSHKeys(in.VM.SSHKeys)...)
+}
+
+// minContainerLimits mirrors the webhook's smallest accepted limits.
+var minContainerLimits = map[corev1.ResourceName]resource.Quantity{
+	corev1.ResourceCPU:    resource.MustParse("1m"),
+	corev1.ResourceMemory: resource.MustParse("1Mi"),
+}
+
+// validateContainerLimits mirrors the webhook's per-container rules: only cpu
+// and memory, each at least the smallest amount a runtime can apply.
+func validateContainerLimits(limits corev1.ResourceList) field.ErrorList {
+	allErrs := field.ErrorList{}
+	limitsPath := field.NewPath("containerLimits")
+
+	for _, name := range sets.List(sets.KeySet(limits)) {
+		quantity := limits[name]
+		keyPath := limitsPath.Key(string(name))
+
+		minimum, supported := minContainerLimits[name]
+		if !supported {
+			allErrs = append(allErrs, field.NotSupported(keyPath, name,
+				[]corev1.ResourceName{corev1.ResourceCPU, corev1.ResourceMemory}))
+			continue
+		}
+
+		switch {
+		case quantity.Sign() <= 0:
+			allErrs = append(allErrs, field.Invalid(keyPath, quantity.String(), "must be greater than zero"))
+		case quantity.Cmp(minimum) < 0:
+			allErrs = append(allErrs, field.Invalid(keyPath, quantity.String(),
+				"must be at least "+minimum.String()))
+		}
+	}
+
+	return allErrs
 }
 
 // validateSSHKeys mirrors the webhook's parsing of the ssh-keys annotation:

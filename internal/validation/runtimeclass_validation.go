@@ -60,6 +60,7 @@ func validateRuntimeClassSelection(
 		allErrs = append(allErrs, validatePrivilegeWideningWithoutClasses(spec, stored, fieldPath)...)
 		allErrs = append(allErrs, validateSysctlsWithoutClasses(spec, storedSysctls(opts.OldWorkload), fieldPath)...)
 		allErrs = append(allErrs, validateTerminationGracePeriodWithoutClasses(spec, opts.OldWorkload, fieldPath)...)
+		allErrs = append(allErrs, validateContainerLimitsWithoutClasses(spec, storedContainerResources(opts.OldWorkload), fieldPath)...)
 		return allErrs
 	}
 
@@ -143,6 +144,34 @@ func validateTerminationGracePeriodWithoutClasses(
 	}
 	return field.ErrorList{field.Forbidden(fieldPath.Child("runtime", "terminationGracePeriodSeconds"),
 		"runtime classes are not enabled on this control plane, so a termination grace period cannot be set")}
+}
+
+// validateContainerLimitsWithoutClasses rejects new or changed container limits
+// when there is no runtime-class contract to say whether the runtime caps a
+// container without shrinking the whole instance. A runtime that sizes the
+// instance from a container's limits would run it smaller than the instance
+// type quota charged for. Limits already stored are retained so disabling the
+// gate does not make that workload permanently unupdatable.
+func validateContainerLimitsWithoutClasses(
+	spec computev1alpha.InstanceSpec,
+	stored map[string]*computev1alpha.ContainerResourceRequirements,
+	fieldPath *field.Path,
+) field.ErrorList {
+	if spec.Runtime.Sandbox == nil {
+		return nil
+	}
+
+	allErrs := field.ErrorList{}
+	containersPath := fieldPath.Child("runtime", "sandbox", "containers")
+	for i, container := range spec.Runtime.Sandbox.Containers {
+		if !runtimeclass.HasContainerLimits(container) || unchangedContainerResources(container, stored) {
+			continue
+		}
+		allErrs = append(allErrs, field.Forbidden(
+			containersPath.Index(i).Child("resources", "limits"),
+			"runtime classes are not enabled on this control plane, so container resource limits cannot be set"))
+	}
+	return allErrs
 }
 
 // validateCapabilityAddsWithoutClasses rejects every capability a container
@@ -259,6 +288,30 @@ func unchangedSecurityContext(
 ) bool {
 	previous, ok := stored[container.Name]
 	return ok && apiequality.Semantic.DeepEqual(previous, container.SecurityContext)
+}
+
+// storedContainerResources indexes the resources of each sandbox container in
+// the stored workload by container name. It returns nil on create.
+func storedContainerResources(old *computev1alpha.Workload) map[string]*computev1alpha.ContainerResourceRequirements {
+	if old == nil || old.Spec.Template.Spec.Runtime.Sandbox == nil {
+		return nil
+	}
+
+	stored := make(map[string]*computev1alpha.ContainerResourceRequirements)
+	for _, container := range old.Spec.Template.Spec.Runtime.Sandbox.Containers {
+		stored[container.Name] = container.Resources
+	}
+	return stored
+}
+
+// unchangedContainerResources reports whether the container carries the
+// resources already stored for it.
+func unchangedContainerResources(
+	container computev1alpha.SandboxContainer,
+	stored map[string]*computev1alpha.ContainerResourceRequirements,
+) bool {
+	previous, ok := stored[container.Name]
+	return ok && apiequality.Semantic.DeepEqual(previous, container.Resources)
 }
 
 // offeredClassesMessage appends the classes a caller can choose from, so a

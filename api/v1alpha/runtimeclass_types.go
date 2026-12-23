@@ -30,7 +30,7 @@ type RuntimeClassControllerName string
 // decline. Enumerating the features keeps a class from declaring one that no
 // provider can interpret.
 //
-// +kubebuilder:validation:Enum=sandboxRuntime;virtualMachineRuntime;configMapVolumes;secretVolumes;diskVolumes;deviceVolumeAttachments;envFrom;imagePullSecrets;containerCapabilities;sandboxSysctls;exec;execTerminal;gracefulTermination
+// +kubebuilder:validation:Enum=sandboxRuntime;virtualMachineRuntime;configMapVolumes;secretVolumes;diskVolumes;deviceVolumeAttachments;envFrom;imagePullSecrets;containerCapabilities;sandboxSysctls;exec;execTerminal;gracefulTermination;containerResourceLimits
 type RuntimeClassFeature string
 
 const (
@@ -91,6 +91,13 @@ const (
 	// instance's processes when it stops and wait up to the instance's
 	// termination grace period for them to exit.
 	RuntimeClassFeatureGracefulTermination RuntimeClassFeature = "gracefulTermination"
+
+	// RuntimeClassFeatureContainerResourceLimits is the ability to cap
+	// individual sandbox containers below the instance type while the instance
+	// as a whole keeps the full instance type. A class that sizes the whole
+	// instance from a container's limits cannot serve it, because the instance
+	// would then run smaller than the instance type it is billed for.
+	RuntimeClassFeatureContainerResourceLimits RuntimeClassFeature = "containerResourceLimits"
 )
 
 // runtimeClassFeatureDescriptions maps each feature to its customer-facing
@@ -110,6 +117,7 @@ var runtimeClassFeatureDescriptions = map[RuntimeClassFeature]string{
 	RuntimeClassFeatureExec:                    "shell sessions into running instances",
 	RuntimeClassFeatureExecTerminal:            "interactive terminals in shell sessions",
 	RuntimeClassFeatureGracefulTermination:     "termination grace periods",
+	RuntimeClassFeatureContainerResourceLimits: "per-container resource limits",
 }
 
 // Description returns the customer-facing phrase for the feature. It falls back

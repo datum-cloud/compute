@@ -85,6 +85,7 @@ func validateInstanceSpec(
 	allErrs = append(allErrs, validateInstanceRuntimeSpec(spec.Runtime, volumes, fieldPath.Child("runtime"))...)
 	allErrs = append(allErrs, validateRuntimeClassSelection(spec, fieldPath, opts)...)
 	allErrs = append(allErrs, validateInstanceTypeSelection(spec, fieldPath, opts)...)
+	allErrs = append(allErrs, validateContainerLimitsWithinInstanceType(spec, fieldPath, opts)...)
 	allErrs = append(allErrs, validateInstanceNetworkInterfaces(spec.NetworkInterfaces, fieldPath.Child("networkInterfaces"), opts)...)
 	allErrs = append(allErrs, validateReferencedDataAccess(spec, fieldPath, opts)...)
 
@@ -723,11 +724,7 @@ func validateContainerCommon(
 		allErrs = append(allErrs, field.Required(fieldPath.Child("image"), ""))
 	}
 
-	if container.Resources != nil {
-		// TODO(jreese) validate resource requirements
-		// https://github.com/kubernetes/kubernetes/blob/f1e447b9d32ac325074380d239370cde02a6dbf7/pkg/apis/core/validation/validation.go#L6699
-		allErrs = append(allErrs, field.Forbidden(fieldPath.Child("resources"), "not implemented"))
-	}
+	allErrs = append(allErrs, validateContainerResources(container.Resources, fieldPath.Child("resources"))...)
 
 	allErrs = append(allErrs, validateVolumeAttachments(container.VolumeAttachments, volumes, fieldPath.Child("volumeAttachments"))...)
 
@@ -740,6 +737,57 @@ func validateContainerCommon(
 
 	// TODO(jreese) validate named ports are unique across all containers?
 	allErrs = append(allErrs, validateNamedPorts(container.Ports, fieldPath.Child("ports"))...)
+
+	return allErrs
+}
+
+// minContainerLimits are the smallest limits a runtime can apply. Runtimes
+// size CPU in millicores and memory in mebibytes, so a smaller value would be
+// rounded to a cap no one chose.
+var minContainerLimits = map[corev1.ResourceName]resource.Quantity{
+	corev1.ResourceCPU:    resource.MustParse("1m"),
+	corev1.ResourceMemory: resource.MustParse("1Mi"),
+}
+
+// validateContainerResources checks a container's resources on their own. How
+// the limits fit the instance type is checked by
+// validateContainerLimitsWithinInstanceType, which has the instance type
+// catalog.
+func validateContainerResources(resources *computev1alpha.ContainerResourceRequirements, fieldPath *field.Path) field.ErrorList {
+	allErrs := field.ErrorList{}
+
+	if resources == nil {
+		return allErrs
+	}
+
+	// Quota and billing charge the instance type, and the platform derives
+	// every container's requests from it. A customer request could only
+	// disagree with that.
+	if len(resources.Requests) > 0 {
+		allErrs = append(allErrs, field.Forbidden(fieldPath.Child("requests"),
+			"requests cannot be set because the platform sets them from the instance type; use limits to cap a container"))
+	}
+
+	limitsPath := fieldPath.Child("limits")
+	for _, name := range sets.List(sets.KeySet(resources.Limits)) {
+		quantity := resources.Limits[name]
+		keyPath := limitsPath.Key(string(name))
+
+		minimum, supported := minContainerLimits[name]
+		if !supported {
+			allErrs = append(allErrs, field.NotSupported(keyPath, name,
+				[]corev1.ResourceName{corev1.ResourceCPU, corev1.ResourceMemory}))
+			continue
+		}
+
+		switch {
+		case quantity.Sign() <= 0:
+			allErrs = append(allErrs, field.Invalid(keyPath, quantity.String(), "must be greater than zero"))
+		case quantity.Cmp(minimum) < 0:
+			allErrs = append(allErrs, field.Invalid(keyPath, quantity.String(),
+				fmt.Sprintf("must be at least %s", minimum.String())))
+		}
+	}
 
 	return allErrs
 }

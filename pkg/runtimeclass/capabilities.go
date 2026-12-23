@@ -44,6 +44,7 @@ const (
 	FeatureExec                    = computev1alpha.RuntimeClassFeatureExec
 	FeatureExecTerminal            = computev1alpha.RuntimeClassFeatureExecTerminal
 	FeatureGracefulTermination     = computev1alpha.RuntimeClassFeatureGracefulTermination
+	FeatureContainerResourceLimits = computev1alpha.RuntimeClassFeatureContainerResourceLimits
 )
 
 // Capability is a Linux capability name without the CAP_ prefix. It aliases the
