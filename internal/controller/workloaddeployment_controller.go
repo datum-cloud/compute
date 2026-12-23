@@ -42,9 +42,9 @@ import (
 )
 
 const (
-	// reasonReplicasAvailable is used in the ReplicasReady condition when replicas
-	// are either available or pending; it has no equivalent in the API constants
-	// package because it is an internal detail of this controller.
+	// reasonReplicasAvailable is used in the ReplicasReady condition when every
+	// desired replica is ready; it has no equivalent in the API constants package
+	// because it is an internal detail of this controller.
 	reasonReplicasAvailable = "ReplicasAvailable"
 )
 
@@ -305,6 +305,13 @@ func (r *WorkloadDeploymentReconciler) Reconcile(ctx context.Context, req mcreco
 			Status:  metav1.ConditionFalse,
 			Reason:  startFailure.reason,
 			Message: fmt.Sprintf("%d of %d desired replicas are failing: %s", startFailure.count, desiredReplicas, startFailure.message),
+		})
+	case int32(readyReplicas) < desiredReplicas:
+		apimeta.SetStatusCondition(&deployment.Status.Conditions, metav1.Condition{
+			Type:    computev1alpha.WorkloadDeploymentReplicasReady,
+			Status:  metav1.ConditionFalse,
+			Reason:  computev1alpha.WorkloadDeploymentReasonInstancesProvisioning,
+			Message: fmt.Sprintf("%d/%d replicas available", readyReplicas, desiredReplicas),
 		})
 	default:
 		apimeta.SetStatusCondition(&deployment.Status.Conditions, metav1.Condition{
@@ -661,13 +668,49 @@ var startFailureReasons = []string{
 	computev1alpha.InstanceReadyReasonConfigurationError,
 }
 
+var userNetworkRefusals = []string{
+	networkingv1alpha.NetworkInterfaceClaimReasonAddressFamilyNotCarried,
+	"NetworkMismatch",
+	"InterfaceNameMismatch",
+	"AddressFamilyMissing",
+	"AddressClassMissing",
+	"ReclaimPolicyMismatch",
+}
+
+func networkRefusalCondition(instance computev1alpha.Instance) *metav1.Condition {
+	ready := apimeta.FindStatusCondition(instance.Status.Conditions, computev1alpha.InstanceReady)
+	if ready == nil || ready.Status == metav1.ConditionTrue || ready.Reason != reasonNetworkFailedToCreate {
+		return nil
+	}
+	for _, networkInterface := range instance.Status.NetworkInterfaces {
+		for _, cond := range networkInterface.Conditions {
+			if cond.Status == metav1.ConditionFalse && slices.Contains(userNetworkRefusals, cond.Reason) {
+				refusal := ready.DeepCopy()
+				refusal.Message = fmt.Sprintf("Interface %q: %s: %s", networkInterface.Name, cond.Reason, cond.Message)
+				return refusal
+			}
+		}
+	}
+	return nil
+}
+
+func startFailureCondition(instance computev1alpha.Instance) *metav1.Condition {
+	for _, conditionType := range []string{computev1alpha.InstanceAvailable, computev1alpha.InstanceReady} {
+		cond := apimeta.FindStatusCondition(instance.Status.Conditions, conditionType)
+		if cond != nil && cond.Status != metav1.ConditionTrue && slices.Contains(startFailureReasons, cond.Reason) {
+			return cond
+		}
+	}
+	return networkRefusalCondition(instance)
+}
+
 func firstStartFailure(instances []computev1alpha.Instance) instanceStartFailure {
 	var failure instanceStartFailure
 	var first string
 	failing := map[string]int{}
 	for _, instance := range instances {
-		cond := apimeta.FindStatusCondition(instance.Status.Conditions, computev1alpha.InstanceAvailable)
-		if cond == nil || cond.Status == metav1.ConditionTrue || !slices.Contains(startFailureReasons, cond.Reason) {
+		cond := startFailureCondition(instance)
+		if cond == nil {
 			continue
 		}
 		failing[cond.Reason]++

@@ -73,6 +73,18 @@ func TestInstanceChangedForDeployment(t *testing.T) {
 		{"ready message only", func(i *computev1alpha.Instance) {
 			apimeta.SetStatusCondition(&i.Status.Conditions, metav1.Condition{Type: computev1alpha.InstanceReady, Status: metav1.ConditionFalse, Reason: computev1alpha.InstanceReadyReasonProvisioning, Message: "still starting"})
 		}, false},
+		{"ready reason the deployment does not report", func(i *computev1alpha.Instance) {
+			setNotReady(i, computev1alpha.InstanceRuntimeReadyReasonNotReady, msgStarting)
+		}, false},
+		{"ready becomes crashing", func(i *computev1alpha.Instance) {
+			setNotReady(i, computev1alpha.InstanceReadyReasonInstanceCrashing, msgStarting)
+		}, true},
+		{"network refused while it waits", func(i *computev1alpha.Instance) {
+			refuseNetwork(i, networkingv1alpha.NetworkInterfaceClaimReasonNetworkNotAvailableInLocation)
+		}, false},
+		{"network refused for the user to fix", func(i *computev1alpha.Instance) {
+			refuseNetwork(i, networkingv1alpha.NetworkInterfaceClaimReasonAddressFamilyNotCarried)
+		}, true},
 		{"ready true", func(i *computev1alpha.Instance) {
 			apimeta.SetStatusCondition(&i.Status.Conditions, metav1.Condition{Type: computev1alpha.InstanceReady, Status: metav1.ConditionTrue, Reason: computev1alpha.InstanceReadyReasonAvailable})
 		}, true},
@@ -117,6 +129,59 @@ func TestInstanceChangedForDeployment(t *testing.T) {
 	assert.True(t, passesUpdate(p, baseInstance(), baseInstance()))
 	assert.True(t, p.Create(event.CreateEvent{Object: baseInstance()}))
 	assert.True(t, p.Delete(event.DeleteEvent{Object: baseInstance()}))
+}
+
+func TestInstanceChangedForDeployment_WhileFailing(t *testing.T) {
+	p := instanceChangedForDeployment()
+	crashing := func(message string) func(*computev1alpha.Instance) {
+		return func(i *computev1alpha.Instance) {
+			setNotReady(i, computev1alpha.InstanceReadyReasonInstanceCrashing, message)
+		}
+	}
+	network := func(reason string) func(*computev1alpha.Instance) {
+		return func(i *computev1alpha.Instance) { refuseNetwork(i, reason) }
+	}
+	starting := func(i *computev1alpha.Instance) {
+		setNotReady(i, computev1alpha.InstanceReadyReasonProvisioning, msgStarting)
+	}
+	waits := network(networkingv1alpha.NetworkInterfaceClaimReasonNetworkNotAvailableInLocation)
+	refused := network(networkingv1alpha.NetworkInterfaceClaimReasonAddressFamilyNotCarried)
+
+	for name, tc := range map[string]struct {
+		before, after func(*computev1alpha.Instance)
+		want          bool
+	}{
+		"same crash":                 {crashing("restarted 1 time"), crashing("restarted 1 time"), false},
+		"another restart":            {crashing("restarted 1 time"), crashing("restarted 2 times"), true},
+		"crash clears":               {crashing("restarted 1 time"), starting, true},
+		"waiting network is refused": {waits, refused, true},
+		"same network refusal":       {refused, refused, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			old := baseInstance()
+			tc.before(old)
+			updated := old.DeepCopy()
+			updated.ResourceVersion = "2"
+			tc.after(updated)
+			assert.Equal(t, tc.want, passesUpdate(p, old, updated))
+		})
+	}
+}
+
+func setNotReady(i *computev1alpha.Instance, reason, message string) {
+	apimeta.SetStatusCondition(&i.Status.Conditions, metav1.Condition{
+		Type: computev1alpha.InstanceReady, Status: metav1.ConditionFalse, Reason: reason, Message: message,
+	})
+}
+
+func refuseNetwork(i *computev1alpha.Instance, reason string) {
+	setNotReady(i, reasonNetworkFailedToCreate, msgStarting)
+	i.Status.NetworkInterfaces = []computev1alpha.InstanceNetworkInterfaceStatus{{
+		Name: defaultInterfaceName,
+		Conditions: []metav1.Condition{
+			{Type: computev1alpha.InstanceNetworkInterfaceAllocated, Status: metav1.ConditionFalse, Reason: reason},
+		},
+	}}
 }
 
 func TestNetworkInterfaceClaimChangedForDeployment(t *testing.T) {

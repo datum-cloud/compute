@@ -1013,11 +1013,13 @@ func workloadBlockingReasonPriority(reason string) int {
 	case computev1alpha.WorkloadReasonNetworkNotFound,
 		computev1alpha.WorkloadReasonNoMatchingLocations:
 		return 6
+	case reasonNetworkFailedToCreate:
+		return 7
 	// This reason outranks every other blocker. No cell can accept the
 	// deployment, so nothing else can make progress, and the user resolves the
 	// condition by changing the workload spec.
 	case computev1alpha.WorkloadDeploymentReasonRuntimeClassNotServed:
-		return 7
+		return 8
 	default:
 		return 0
 	}

@@ -595,6 +595,10 @@ func TestWorkloadBlockingReasonPriority(t *testing.T) {
 		{computev1alpha.InstanceReadyReasonConfigurationError, 5},
 		// Priority 6
 		{computev1alpha.WorkloadReasonNetworkNotFound, 6},
+		// Priority 7
+		{reasonNetworkFailedToCreate, 7},
+		// Priority 8
+		{computev1alpha.WorkloadDeploymentReasonRuntimeClassNotServed, 8},
 	}
 
 	for _, tt := range tests {

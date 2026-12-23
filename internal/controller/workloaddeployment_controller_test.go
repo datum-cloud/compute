@@ -24,6 +24,7 @@ import (
 
 	computev1alpha "go.datum.net/compute/api/v1alpha"
 	"go.datum.net/compute/internal/controller/instancecontrol"
+	networkingv1alpha "go.datum.net/network-services-operator/api/v1alpha"
 	locationsv1alpha1 "go.miloapis.com/locations/api/v1alpha1"
 )
 
@@ -548,8 +549,8 @@ func TestWorkloadDeploymentReconcile_FinalizerAddRequeues(t *testing.T) {
 	assert.Equal(t, updated.Generation, updated.Status.ObservedGeneration)
 	assert.Equal(t, int32(1), updated.Status.DesiredReplicas)
 	assert.Equal(t, workloadDeploymentPodSelector(&updated), updated.Status.Selector)
-	assert.True(t, apimeta.IsStatusConditionTrue(updated.Status.Conditions, computev1alpha.WorkloadDeploymentReplicasReady),
-		"no instances are quota-blocked, so ReplicasReady must be true")
+	assert.True(t, apimeta.IsStatusConditionFalse(updated.Status.Conditions, computev1alpha.WorkloadDeploymentReplicasReady),
+		"no replica is ready yet, so ReplicasReady must be false")
 
 	// An instance the provider reports as unable to start surfaces on both
 	// conditions.
@@ -575,6 +576,141 @@ func TestWorkloadDeploymentReconcile_FinalizerAddRequeues(t *testing.T) {
 		require.NotNil(t, cond, condType)
 		assert.Equal(t, computev1alpha.InstanceReadyReasonImageUnavailable, cond.Reason, condType)
 		assert.Equal(t, want, cond.Message, condType)
+	}
+}
+
+func TestWorkloadDeploymentReconcile_ReportsWhyReplicasAreNotReady(t *testing.T) {
+	t.Parallel()
+
+	const (
+		crashMessage   = `Container "app" exited with code 1 and has restarted 4242 times`
+		networkMessage = `Interface "eth0": AddressFamilyNotCarried: Network "default" does not carry address family IPv4`
+	)
+	refused := func(name, reason, message string) computev1alpha.InstanceNetworkInterfaceStatus {
+		return computev1alpha.InstanceNetworkInterfaceStatus{Name: name, Conditions: []metav1.Condition{
+			{Type: networkingv1alpha.NetworkInterfaceClaimAllocated, Status: metav1.ConditionFalse, Reason: reason, Message: message},
+		}}
+	}
+	familyRefused := refused("eth0", networkingv1alpha.NetworkInterfaceClaimReasonAddressFamilyNotCarried, `Network "default" does not carry address family IPv4`)
+	const (
+		provisioning     = computev1alpha.WorkloadDeploymentReasonInstancesProvisioning
+		beingProvisioned = "Instances are being provisioned"
+		noneAvailable    = "0/1 replicas available"
+	)
+	available := metav1.Condition{Type: computev1alpha.InstanceAvailable, Status: metav1.ConditionTrue, Reason: "Available", Message: "Instance is available"}
+	ready := metav1.Condition{Type: computev1alpha.InstanceReady, Status: metav1.ConditionTrue, Reason: wdTestReasonReady}
+	crashing := metav1.Condition{Type: computev1alpha.InstanceReady, Status: metav1.ConditionFalse, Reason: computev1alpha.InstanceReadyReasonInstanceCrashing, Message: crashMessage}
+	networkFailed := metav1.Condition{Type: computev1alpha.InstanceReady, Status: metav1.ConditionFalse, Reason: reasonNetworkFailedToCreate, Message: networkMessage}
+	runtimeNotReady := metav1.Condition{Type: computev1alpha.InstanceReady, Status: metav1.ConditionFalse, Reason: computev1alpha.InstanceRuntimeReadyReasonNotReady}
+
+	type want struct {
+		status          metav1.ConditionStatus
+		reason, message string
+	}
+	tests := map[string]struct {
+		instances                [][]metav1.Condition
+		interfaces               []computev1alpha.InstanceNetworkInterfaceStatus
+		available, replicasReady want
+	}{
+		"crash reported on Ready while the provider still says Available": {
+			instances:     [][]metav1.Condition{{available, crashing}},
+			available:     want{metav1.ConditionFalse, computev1alpha.InstanceReadyReasonInstanceCrashing, "1 of 1 instances are failing: " + crashMessage},
+			replicasReady: want{metav1.ConditionFalse, computev1alpha.InstanceReadyReasonInstanceCrashing, "1 of 1 desired replicas are failing: " + crashMessage},
+		},
+		"network refusal the user must fix": {
+			instances:     [][]metav1.Condition{{networkFailed}},
+			interfaces:    []computev1alpha.InstanceNetworkInterfaceStatus{familyRefused},
+			available:     want{metav1.ConditionFalse, reasonNetworkFailedToCreate, "1 of 1 instances are failing: " + networkMessage},
+			replicasReady: want{metav1.ConditionFalse, reasonNetworkFailedToCreate, "1 of 1 desired replicas are failing: " + networkMessage},
+		},
+		"network refusal the user must fix behind an interface that waits": {
+			instances: [][]metav1.Condition{{networkFailed}},
+			interfaces: []computev1alpha.InstanceNetworkInterfaceStatus{
+				refused("eth1", networkingv1alpha.NetworkInterfaceClaimReasonNetworkNotAvailableInLocation, "not there yet"), familyRefused,
+			},
+			available:     want{metav1.ConditionFalse, reasonNetworkFailedToCreate, "1 of 1 instances are failing: " + networkMessage},
+			replicasReady: want{metav1.ConditionFalse, reasonNetworkFailedToCreate, "1 of 1 desired replicas are failing: " + networkMessage},
+		},
+		"network that has not reached the location yet": {
+			instances:     [][]metav1.Condition{{networkFailed}},
+			interfaces:    []computev1alpha.InstanceNetworkInterfaceStatus{refused("eth0", networkingv1alpha.NetworkInterfaceClaimReasonNetworkNotAvailableInLocation, "not there yet")},
+			available:     want{metav1.ConditionFalse, provisioning, beingProvisioned},
+			replicasReady: want{metav1.ConditionFalse, provisioning, noneAvailable},
+		},
+		"network being removed from the location": {
+			instances:     [][]metav1.Condition{{networkFailed}},
+			interfaces:    []computev1alpha.InstanceNetworkInterfaceStatus{refused("eth0", networkingv1alpha.NetworkInterfaceClaimReasonNetworkContextTerminating, "being removed")},
+			available:     want{metav1.ConditionFalse, provisioning, beingProvisioned},
+			replicasReady: want{metav1.ConditionFalse, provisioning, noneAvailable},
+		},
+		"address pool the platform must refill": {
+			instances:     [][]metav1.Condition{{networkFailed}},
+			interfaces:    []computev1alpha.InstanceNetworkInterfaceStatus{refused("eth0", "AddressPoolExhausted", "no addresses left")},
+			available:     want{metav1.ConditionFalse, provisioning, beingProvisioned},
+			replicasReady: want{metav1.ConditionFalse, provisioning, noneAvailable},
+		},
+		"one of two crashing keeps the deployment available": {
+			instances:     [][]metav1.Condition{{available, ready}, {available, crashing}},
+			available:     want{metav1.ConditionTrue, computev1alpha.WorkloadDeploymentReasonStableInstanceFound, "1/2 instances are ready"},
+			replicasReady: want{metav1.ConditionFalse, computev1alpha.InstanceReadyReasonInstanceCrashing, "1 of 2 desired replicas are failing: " + crashMessage},
+		},
+		"not ready for any other reason": {
+			instances:     [][]metav1.Condition{{available, runtimeNotReady}},
+			available:     want{metav1.ConditionFalse, computev1alpha.WorkloadDeploymentReasonInstancesProvisioning, beingProvisioned},
+			replicasReady: want{metav1.ConditionFalse, computev1alpha.WorkloadDeploymentReasonInstancesProvisioning, noneAvailable},
+		},
+		"all ready": {
+			instances:     [][]metav1.Condition{{available, ready}},
+			available:     want{metav1.ConditionTrue, computev1alpha.WorkloadDeploymentReasonStableInstanceFound, "1/1 instances are ready"},
+			replicasReady: want{metav1.ConditionTrue, reasonReplicasAvailable, "1/1 replicas available"},
+		},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			replicas := int32(len(tt.instances))
+			deployment := wdControllerTestDeployment(replicas)
+			deployment.Finalizers = []string{workloadControllerFinalizer}
+			cl := newProjectFakeClient(deployment)
+			r := newTestWDReconciler(cl)
+			req := mcreconcile.Request{
+				ClusterName: testCluster,
+				Request: ctrl.Request{
+					NamespacedName: types.NamespacedName{Name: wdControllerTestName, Namespace: wdControllerTestNS},
+				},
+			}
+
+			var instances computev1alpha.InstanceList
+			for i, conditions := range tt.instances {
+				_, err := r.Reconcile(context.Background(), req)
+				require.NoError(t, err)
+				require.NoError(t, cl.List(context.Background(), &instances))
+				require.Greater(t, len(instances.Items), i)
+				instance := instances.Items[i]
+				instance.CreationTimestamp = metav1.Now()
+				for _, condition := range conditions {
+					apimeta.SetStatusCondition(&instance.Status.Conditions, condition)
+				}
+				instance.Status.NetworkInterfaces = tt.interfaces
+				require.NoError(t, cl.Update(context.Background(), &instance))
+			}
+
+			_, err := r.Reconcile(context.Background(), req)
+			require.NoError(t, err)
+
+			var updated computev1alpha.WorkloadDeployment
+			require.NoError(t, cl.Get(context.Background(), req.NamespacedName, &updated))
+			for conditionType, expected := range map[string]want{
+				computev1alpha.WorkloadDeploymentAvailable:     tt.available,
+				computev1alpha.WorkloadDeploymentReplicasReady: tt.replicasReady,
+			} {
+				got := apimeta.FindStatusCondition(updated.Status.Conditions, conditionType)
+				require.NotNil(t, got, conditionType)
+				assert.Equal(t, expected, want{got.Status, got.Reason, got.Message}, conditionType)
+			}
+		})
 	}
 }
 

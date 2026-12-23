@@ -89,8 +89,17 @@ func instanceChangedForDeployment() predicate.Predicate {
 				computev1alpha.ReferencedDataReady,
 			) ||
 			// The deployment reports the reason and message of a start failure.
-			conditionChanged(old.Status.Conditions, updated.Status.Conditions, computev1alpha.InstanceAvailable)
+			conditionChanged(old.Status.Conditions, updated.Status.Conditions, computev1alpha.InstanceAvailable) ||
+			startFailureChanged(*old, *updated)
 	})
+}
+
+func startFailureChanged(old, updated computev1alpha.Instance) bool {
+	a, b := startFailureCondition(old), startFailureCondition(updated)
+	if a == nil || b == nil {
+		return (a == nil) != (b == nil)
+	}
+	return a.Reason != b.Reason || a.Message != b.Message
 }
 
 // networkInterfaceClaimChangedForDeployment passes the claim updates that can
