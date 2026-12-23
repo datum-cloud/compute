@@ -1242,6 +1242,16 @@ func TestReconcileQuotaSingleMode(t *testing.T) {
 	resolvedNS, resolveErr := r.resolveProjectNamespace(context.Background(), singleCluster, instance)
 	require.NoError(t, resolveErr)
 	assert.Equal(t, projectNS, resolvedNS, "claim namespace must be the in-project namespace, not the edge namespace")
+
+	stuck := apimeta.FindStatusCondition(updated.Status.Conditions, computev1alpha.InstanceReady)
+	require.NotNil(t, stuck)
+	stuck.LastTransitionTime = metav1.Unix(0, 0)
+	require.NoError(t, projectClient.Status().Update(context.Background(), &updated))
+	_, err = r.Reconcile(context.Background(), req)
+	require.NoError(t, err)
+	require.NoError(t, projectClient.Get(context.Background(), req.NamespacedName, &updated))
+	assert.Positive(t, apimeta.FindStatusCondition(updated.Status.Conditions, computev1alpha.InstanceReady).LastTransitionTime.Unix(),
+		"an instance stuck on the 1970 default must get a real transition time")
 }
 
 // TestReconcileQuotaFailureModes verifies that infrastructure failures in the
@@ -2295,6 +2305,64 @@ const (
 //
 // This guards against Ready carrying a generic message that discards the
 // actionable provider reason.
+func TestReconcileInstanceReadyCondition_StampsTransitionTime(t *testing.T) {
+	t.Parallel()
+
+	defaulted := metav1.Unix(0, 0)
+	instance := &computev1alpha.Instance{}
+	instance.Status.Conditions = []metav1.Condition{
+		{Type: computev1alpha.InstanceProgrammed, Status: metav1.ConditionTrue, Reason: computev1alpha.InstanceProgrammedReasonProgrammed, LastTransitionTime: defaulted},
+		{Type: computev1alpha.InstanceAvailable, Status: metav1.ConditionTrue, Reason: computev1alpha.InstanceReadyReasonAvailable, LastTransitionTime: defaulted},
+		{Type: computev1alpha.InstanceReady, Status: metav1.ConditionUnknown, Reason: "Pending", LastTransitionTime: defaulted},
+	}
+	noNetworkFailure := func(context.Context, client.Client, *computev1alpha.Instance) (bool, string, error) {
+		return false, "", nil
+	}
+
+	before := time.Now().Add(-time.Second)
+	_, err := (&InstanceReconciler{}).reconcileInstanceReadyCondition(context.Background(), nil, instance, noNetworkFailure)
+	require.NoError(t, err)
+
+	ready := apimeta.FindStatusCondition(instance.Status.Conditions, computev1alpha.InstanceReady)
+	require.NotNil(t, ready)
+	assert.Equal(t, metav1.ConditionTrue, ready.Status)
+	assert.True(t, ready.LastTransitionTime.After(before), "Ready changed from Unknown to True, so its transition time must be now, got %s", ready.LastTransitionTime)
+	stamped := ready.LastTransitionTime
+
+	_, err = (&InstanceReconciler{}).reconcileInstanceReadyCondition(context.Background(), nil, instance, noNetworkFailure)
+	require.NoError(t, err)
+	assert.Equal(t, stamped, apimeta.FindStatusCondition(instance.Status.Conditions, computev1alpha.InstanceReady).LastTransitionTime)
+}
+
+func TestRepairReadyTransitionTime(t *testing.T) {
+	t.Parallel()
+
+	epoch := metav1.Unix(0, 0)
+	crashedAt := metav1.NewTime(time.Date(2026, 11, 17, 14, 22, 47, 0, time.UTC))
+	crashing := func(conditionType string, at metav1.Time) metav1.Condition {
+		return metav1.Condition{Type: conditionType, Status: metav1.ConditionFalse, Reason: computev1alpha.InstanceReadyReasonInstanceCrashing, LastTransitionTime: at}
+	}
+	instanceWith := func(conditions ...metav1.Condition) *computev1alpha.Instance {
+		return &computev1alpha.Instance{Status: computev1alpha.InstanceStatus{Conditions: conditions}}
+	}
+
+	stuck := instanceWith(crashing(computev1alpha.InstanceReady, epoch), crashing(computev1alpha.InstanceRuntimeReady, crashedAt))
+	assert.True(t, repairReadyTransitionTime(stuck))
+	assert.Equal(t, crashedAt, stuck.Status.Conditions[0].LastTransitionTime, "the condition Ready follows says since when")
+	assert.False(t, repairReadyTransitionTime(stuck), "a repaired time stays")
+
+	before := time.Now().Add(-time.Second)
+	unexplained := instanceWith(crashing(computev1alpha.InstanceReady, epoch))
+	assert.True(t, repairReadyTransitionTime(unexplained))
+	assert.True(t, unexplained.Status.Conditions[0].LastTransitionTime.After(before))
+
+	real := instanceWith(crashing(computev1alpha.InstanceReady, crashedAt))
+	assert.False(t, repairReadyTransitionTime(real))
+	assert.Equal(t, crashedAt, real.Status.Conditions[0].LastTransitionTime)
+
+	assert.False(t, repairReadyTransitionTime(instanceWith()))
+}
+
 func TestReconcileInstanceReadyCondition_ProviderSubConditionSurfacing(t *testing.T) {
 	// These messages mirror the exact strings that translateWaitingReason in the
 	// unikraft provider writes. Both the reason AND the message must reach Ready.

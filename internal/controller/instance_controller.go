@@ -333,6 +333,7 @@ func (r *InstanceReconciler) Reconcile(ctx context.Context, req mcreconcile.Requ
 	// failure reason is visible on the Instance while controller-runtime
 	// requeues with backoff.
 	readyChanged, readyErr := r.reconcileInstanceReadyCondition(ctx, cl.GetClient(), &instance, r.checkForNetworkCreationFailure)
+	readyChanged = repairReadyTransitionTime(&instance) || readyChanged
 	if readyErr == nil && interfacesErr != nil {
 		readyErr = fmt.Errorf("failed reconciling network interface status: %w", interfacesErr)
 	}
@@ -1888,6 +1889,7 @@ func (r *InstanceReconciler) reconcileInstanceReadyCondition(
 		}
 	} else {
 		readyCondition = readyCondition.DeepCopy()
+		readyCondition.LastTransitionTime = metav1.Time{}
 	}
 
 	if hasSchedulingGates {
@@ -2046,6 +2048,22 @@ func (r *InstanceReconciler) reconcileInstanceReadyCondition(
 	readyCondition.Message = msgInstanceReady
 
 	return apimeta.SetStatusCondition(&instance.Status.Conditions, *readyCondition), nil
+}
+
+func repairReadyTransitionTime(instance *computev1alpha.Instance) bool {
+	ready := apimeta.FindStatusCondition(instance.Status.Conditions, computev1alpha.InstanceReady)
+	if ready == nil || ready.LastTransitionTime.Unix() > 0 {
+		return false
+	}
+	ready.LastTransitionTime = metav1.Now()
+	for _, cond := range instance.Status.Conditions {
+		if cond.Type != computev1alpha.InstanceReady && cond.Status == ready.Status && cond.Reason == ready.Reason &&
+			cond.LastTransitionTime.Unix() > 0 {
+			ready.LastTransitionTime = cond.LastTransitionTime
+			break
+		}
+	}
+	return true
 }
 
 // checkForNetworkCreationFailure reports whether any of the instance's interface
