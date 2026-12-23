@@ -136,19 +136,29 @@ func validateContainerLimitsWithinInstanceType(
 	containersPath := fieldPath.Child("runtime", "sandbox", "containers")
 	for _, name := range []corev1.ResourceName{corev1.ResourceCPU, corev1.ResourceMemory} {
 		total := budget[name]
-		used := resource.Quantity{Format: total.Format}
-		for i, container := range sandbox.Containers {
-			if container.Resources == nil {
+		requested := sumContainerLimits(sandbox.Containers, name)
+		if requested.Cmp(total) <= 0 {
+			continue
+		}
+		// An update that does not raise the total keeps a workload editable
+		// after its type shrinks below limits admitted against the old size.
+		if opts.OldWorkload != nil && opts.OldWorkload.Spec.Template.Spec.Runtime.Sandbox != nil {
+			stored := sumContainerLimits(opts.OldWorkload.Spec.Template.Spec.Runtime.Sandbox.Containers, name)
+			if requested.Cmp(stored) <= 0 {
 				continue
 			}
-			limit, set := container.Resources.Limits[name]
-			// validateContainerResources reports a non-positive limit.
-			if !set || limit.Sign() <= 0 {
+		}
+
+		used := resource.Quantity{Format: total.Format}
+		for i, container := range sandbox.Containers {
+			limit, set := positiveLimit(container, name)
+			if !set {
 				continue
 			}
 
 			remaining := total.DeepCopy()
 			remaining.Sub(used)
+			first := used.IsZero()
 			used.Add(limit)
 			if used.Cmp(total) <= 0 {
 				continue
@@ -159,13 +169,37 @@ func validateContainerLimitsWithinInstanceType(
 			allErrs = append(allErrs, field.Invalid(
 				containersPath.Index(i).Child("resources", "limits").Key(string(name)),
 				limit.String(),
-				containerLimitOverBudgetMessage(name, container.Name, limit, typeName, total, remaining),
+				containerLimitOverBudgetMessage(name, container.Name, limit, typeName, total, remaining, first),
 			))
 			break
 		}
 	}
 
 	return allErrs
+}
+
+// positiveLimit returns a container's limit for a resource when it is set and
+// above zero. validateContainerResources reports non-positive limits.
+func positiveLimit(container computev1alpha.SandboxContainer, name corev1.ResourceName) (resource.Quantity, bool) {
+	if container.Resources == nil {
+		return resource.Quantity{}, false
+	}
+	limit, set := container.Resources.Limits[name]
+	if !set || limit.Sign() <= 0 {
+		return resource.Quantity{}, false
+	}
+	return limit, true
+}
+
+// sumContainerLimits adds up the positive limits containers set for a resource.
+func sumContainerLimits(containers []computev1alpha.SandboxContainer, name corev1.ResourceName) resource.Quantity {
+	var total resource.Quantity
+	for _, container := range containers {
+		if limit, set := positiveLimit(container, name); set {
+			total.Add(limit)
+		}
+	}
+	return total
 }
 
 // containerLimitOverBudgetMessage explains a limit that does not fit in what
@@ -176,7 +210,12 @@ func containerLimitOverBudgetMessage(
 	limit resource.Quantity,
 	typeName string,
 	total, remaining resource.Quantity,
+	first bool,
 ) string {
+	if first {
+		return fmt.Sprintf("container %q asks for %s of %s, but instance type %q provides only %s",
+			container, limit.String(), name, typeName, total.String())
+	}
 	left := "only " + remaining.String()
 	if remaining.Sign() <= 0 {
 		left = "none"

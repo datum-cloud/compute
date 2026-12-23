@@ -257,6 +257,24 @@ func TestContainerLimitOverBudgetMessage(t *testing.T) {
 	}
 }
 
+// TestContainerLimitOverBudgetMessageFirstContainer verifies a single
+// container over the type is not told about containers before it.
+func TestContainerLimitOverBudgetMessageFirstContainer(t *testing.T) {
+	featuregatetesting.SetFeatureGateDuringTest(t, features.MutableFeatureGate, features.InstanceTypes, true)
+	root := field.NewPath("spec", "template", "spec")
+
+	spec := videoSpec(testVideoInstanceType, testClassLimits, map[string]*computev1alpha.ContainerResourceRequirements{
+		testMedia: limits("memory", "33Gi"),
+	})
+	errs := validateContainerLimitsWithinInstanceType(spec, root, WorkloadValidationOptions{InstanceTypes: videoInstanceTypes()})
+	if len(errs) != 1 {
+		t.Fatalf("expected one error, got %v", errs)
+	}
+	if strings.Contains(errs[0].Detail, "before it") || !strings.Contains(errs[0].Detail, "provides only 32Gi") {
+		t.Errorf("unexpected message %q", errs[0].Detail)
+	}
+}
+
 // TestValidateContainerLimitsWithoutCatalog verifies the sum check degrades
 // the same way instance type selection does: it uses the hardcoded catalog
 // when the published one is absent, and is skipped when neither knows the
@@ -312,6 +330,43 @@ func TestValidateContainerLimitsWithoutCatalog(t *testing.T) {
 					Spec: videoSpec(testVideoInstanceType, testClassLimits, oversized),
 				},
 			}},
+		},
+		"lowering one stored limit that is still over the type stays updatable": {
+			gate:         true,
+			instanceType: testVideoInstanceType,
+			catalog:      videoInstanceTypes(),
+			resources: map[string]*computev1alpha.ContainerResourceRequirements{
+				testMedia:  limits("memory", "30Gi"),
+				testStudio: limits("memory", "3Gi"),
+			},
+			old: &computev1alpha.Workload{Spec: computev1alpha.WorkloadSpec{
+				Template: computev1alpha.InstanceTemplateSpec{
+					Spec: videoSpec(testVideoInstanceType, testClassLimits, map[string]*computev1alpha.ContainerResourceRequirements{
+						testMedia:  limits("memory", "30Gi"),
+						testStudio: limits("memory", "4Gi"),
+					}),
+				},
+			}},
+		},
+		"raising the total of stored limits that are over the type is rejected": {
+			gate:         true,
+			instanceType: testVideoInstanceType,
+			catalog:      videoInstanceTypes(),
+			resources: map[string]*computev1alpha.ContainerResourceRequirements{
+				testMedia:  limits("memory", "30Gi"),
+				testStudio: limits("memory", "5Gi"),
+			},
+			old: &computev1alpha.Workload{Spec: computev1alpha.WorkloadSpec{
+				Template: computev1alpha.InstanceTemplateSpec{
+					Spec: videoSpec(testVideoInstanceType, testClassLimits, map[string]*computev1alpha.ContainerResourceRequirements{
+						testMedia:  limits("memory", "30Gi"),
+						testStudio: limits("memory", "4Gi"),
+					}),
+				},
+			}},
+			expectedErrors: field.ErrorList{
+				field.Invalid(containerPath(root, 1).Child("limits").Key("memory"), "", ""),
+			},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
