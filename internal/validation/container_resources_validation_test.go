@@ -348,6 +348,44 @@ func TestValidateContainerLimitsWithoutCatalog(t *testing.T) {
 				},
 			}},
 		},
+		"moving to a smaller type with limits kept is rejected": {
+			gate:         true,
+			instanceType: instancetype.D1Standard2,
+			catalog:      videoInstanceTypes(),
+			resources: map[string]*computev1alpha.ContainerResourceRequirements{
+				testMedia: limits("cpu", "15", "memory", "31Gi"),
+			},
+			old: &computev1alpha.Workload{Spec: computev1alpha.WorkloadSpec{
+				Template: computev1alpha.InstanceTemplateSpec{
+					Spec: videoSpec(testVideoInstanceType, testClassLimits, map[string]*computev1alpha.ContainerResourceRequirements{
+						testMedia: limits("cpu", "15", "memory", "31Gi"),
+					}),
+				},
+			}},
+			expectedErrors: field.ErrorList{
+				field.Invalid(containerPath(root, 0).Child("limits").Key("cpu"), "", ""),
+				field.Invalid(containerPath(root, 0).Child("limits").Key("memory"), "", ""),
+			},
+		},
+		"clearing the type with limits kept is checked against the fallback type": {
+			gate:         true,
+			instanceType: "",
+			catalog:      videoInstanceTypes(),
+			resources: map[string]*computev1alpha.ContainerResourceRequirements{
+				testMedia: limits("cpu", "15", "memory", "31Gi"),
+			},
+			old: &computev1alpha.Workload{Spec: computev1alpha.WorkloadSpec{
+				Template: computev1alpha.InstanceTemplateSpec{
+					Spec: videoSpec(testVideoInstanceType, testClassLimits, map[string]*computev1alpha.ContainerResourceRequirements{
+						testMedia: limits("cpu", "15", "memory", "31Gi"),
+					}),
+				},
+			}},
+			expectedErrors: field.ErrorList{
+				field.Invalid(containerPath(root, 0).Child("limits").Key("cpu"), "", ""),
+				field.Invalid(containerPath(root, 0).Child("limits").Key("memory"), "", ""),
+			},
+		},
 		"raising the total of stored limits that are over the type is rejected": {
 			gate:         true,
 			instanceType: testVideoInstanceType,

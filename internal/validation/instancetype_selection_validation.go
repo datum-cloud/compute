@@ -114,12 +114,13 @@ func validateContainerLimitsWithinInstanceType(
 		return nil
 	}
 
-	// A workload stored with these limits was admitted against the same type,
-	// and the type cannot change on update. Checking it again could only
-	// wedge a workload whose type was resized since.
+	// Limits stored against the same type were admitted when the workload was
+	// written. Checking them again could only wedge a workload whose type was
+	// resized since. A change of type is checked in full, because the old
+	// admission says nothing about the new type's budget.
 	selected := spec.Runtime.Resources.InstanceType
-	if opts.OldWorkload != nil && selected == storedInstanceType(opts.OldWorkload) &&
-		containerResourcesUnchanged(sandbox.Containers, opts.OldWorkload) {
+	sameType := opts.OldWorkload != nil && selected == storedInstanceType(opts.OldWorkload)
+	if sameType && containerResourcesUnchanged(sandbox.Containers, opts.OldWorkload) {
 		return nil
 	}
 
@@ -140,9 +141,10 @@ func validateContainerLimitsWithinInstanceType(
 		if requested.Cmp(total) <= 0 {
 			continue
 		}
-		// An update that does not raise the total keeps a workload editable
-		// after its type shrinks below limits admitted against the old size.
-		if opts.OldWorkload != nil && opts.OldWorkload.Spec.Template.Spec.Runtime.Sandbox != nil {
+		// An update that keeps the type and does not raise the total keeps a
+		// workload editable after its type shrinks below limits admitted
+		// against the old size.
+		if sameType && opts.OldWorkload.Spec.Template.Spec.Runtime.Sandbox != nil {
 			stored := sumContainerLimits(opts.OldWorkload.Spec.Template.Spec.Runtime.Sandbox.Containers, name)
 			if requested.Cmp(stored) <= 0 {
 				continue
