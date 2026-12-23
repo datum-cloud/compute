@@ -559,6 +559,20 @@ var catalog = []ReasonInfo{
 			"interfaces.",
 	},
 	{
+		Reason:         computev1alpha.WorkloadReasonDeploymentNameConflict,
+		ConditionTypes: []string{computev1alpha.WorkloadAvailable},
+		Actionability:  ActionabilityUser,
+		Explanation: "A deployment this workload needs would take a name that is already in use. " +
+			"Deployments are named <workload>-<placement>-<location>, so two combinations can spell " +
+			"the same name: workload \"a-b\" with placement \"c\" and workload \"a\" with placement " +
+			"\"b-c\" both want \"a-b-c-<location>\". The same can happen between two placements of " +
+			"one workload. Nothing is created or changed for this workload until the names differ. " +
+			"A workload recreated under the same name also waits here until the old one's " +
+			"deployments are gone.",
+		Remediation: "Rename the placement, or the workload, so the combined names differ. If the " +
+			"workload was just recreated, wait for the old deployments to finish deleting.",
+	},
+	{
 		Reason:         computev1alpha.WorkloadReasonNoAvailablePlacements,
 		ConditionTypes: []string{computev1alpha.WorkloadAvailable},
 		Actionability:  ActionabilityUser,

@@ -1110,6 +1110,14 @@ const (
 	// networks referenced by network interfaces do not exist.
 	WorkloadReasonNetworkNotFound = "NetworkNotFound"
 
+	// WorkloadReasonDeploymentNameConflict is set on Workload.Available when a
+	// deployment the workload needs would take a name that another workload's
+	// deployment, or another placement of this workload, already holds. A
+	// deployment is named <workload>-<placement>-<location>, so different
+	// combinations can spell the same name. Nothing is created or changed
+	// until the names no longer overlap.
+	WorkloadReasonDeploymentNameConflict = "DeploymentNameConflict"
+
 	// WorkloadDeploymentReasonNoMatchingLocation is set on WorkloadDeployment.Available
 	// while the cell has not been told which location it serves, so the deployment
 	// cannot be given one. The value is kept for compatibility with clients that
