@@ -37,7 +37,7 @@ require (
 	github.com/modelcontextprotocol/go-sdk v1.7.0
 	github.com/pkg/browser v0.0.0-20240102092130-5ac0b6a4141c
 	github.com/tmc/go-iroh v0.2.3
-	golang.org/x/crypto/x509roots/fallback v0.0.0-20261216131220-24b868333c62
+	golang.org/x/crypto/x509roots/fallback v0.0.0-20261222204925-9fdfd382df7f
 )
 
 require (
