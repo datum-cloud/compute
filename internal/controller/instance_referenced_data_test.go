@@ -16,6 +16,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/cluster"
+	"sigs.k8s.io/controller-runtime/pkg/event"
 	"sigs.k8s.io/controller-runtime/pkg/finalizer"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 	mcreconcile "sigs.k8s.io/multicluster-runtime/pkg/reconcile"
@@ -805,4 +806,138 @@ func containsAll(s string, subs ...string) bool {
 		}
 	}
 	return true
+}
+
+// ─── Ungated instances: terminal error without the ReferencedData gate ────────
+
+func makeUngatedInstance() *computev1alpha.Instance {
+	inst := makeInstanceWithRefDataGate()
+	inst.Spec.Controller.SchedulingGates = nil
+	return inst
+}
+
+// TestUngated_TerminalAnnotation_SurfacesOnReady verifies that an Instance
+// created without the ReferencedData gate still reports the resolver's refusal
+// on Ready, instead of reading as provisioning while its runtime waits on a
+// mount that never arrives.
+func TestUngated_TerminalAnnotation_SurfacesOnReady(t *testing.T) {
+	msg := `ConfigMap "cm-big" in namespace "default" exceeds per-object size limit (1048577 bytes > 1048576 bytes)`
+	wd := makeWDWithTerminalError(computev1alpha.ReferencedDataReasonSourceTooLarge, msg)
+	inst := makeUngatedInstance()
+
+	r, projectClient, _ := newRefDataReconciler(t, []client.Object{inst, wd})
+	reconcileRefData(t, r)
+
+	var updated computev1alpha.Instance
+	require.NoError(t, projectClient.Get(context.Background(),
+		types.NamespacedName{Namespace: refDataTestNamespace, Name: refDataTestInstance}, &updated))
+
+	cond := apimeta.FindStatusCondition(updated.Status.Conditions, computev1alpha.ReferencedDataReady)
+	require.NotNil(t, cond, "ReferencedDataReady should be set on an ungated instance with a refused source")
+	assert.Equal(t, metav1.ConditionFalse, cond.Status)
+	assert.Equal(t, computev1alpha.ReferencedDataReasonSourceTooLarge, cond.Reason)
+	assert.Equal(t, msg, cond.Message)
+
+	ready := apimeta.FindStatusCondition(updated.Status.Conditions, computev1alpha.InstanceReady)
+	require.NotNil(t, ready)
+	assert.Equal(t, metav1.ConditionFalse, ready.Status)
+	assert.Equal(t, computev1alpha.ReferencedDataReasonSourceTooLarge, ready.Reason,
+		"Ready should name the refused source, not a provisioning state")
+	assert.Equal(t, msg, ready.Message)
+}
+
+// TestUngated_NoTerminalError_LeavesConditionUnset verifies that an ungated
+// instance whose deployment carries no refusal gets no ReferencedDataReady
+// condition, as before.
+func TestUngated_NoTerminalError_LeavesConditionUnset(t *testing.T) {
+	wd := makeWDForCell(`["ConfigMap/app-config"]`)
+	inst := makeUngatedInstance()
+
+	r, projectClient, _ := newRefDataReconciler(t, []client.Object{inst, wd})
+	reconcileRefData(t, r)
+
+	var updated computev1alpha.Instance
+	require.NoError(t, projectClient.Get(context.Background(),
+		types.NamespacedName{Namespace: refDataTestNamespace, Name: refDataTestInstance}, &updated))
+	assert.Nil(t, apimeta.FindStatusCondition(updated.Status.Conditions, computev1alpha.ReferencedDataReady))
+}
+
+// TestUngated_MissingDeployment_IsNotAnError verifies that an ungated instance
+// whose owning deployment is not in the cache reconciles without error.
+func TestUngated_MissingDeployment_IsNotAnError(t *testing.T) {
+	inst := makeUngatedInstance()
+
+	r, projectClient, _ := newRefDataReconciler(t, []client.Object{inst})
+	reconcileRefData(t, r)
+
+	var updated computev1alpha.Instance
+	require.NoError(t, projectClient.Get(context.Background(),
+		types.NamespacedName{Namespace: refDataTestNamespace, Name: refDataTestInstance}, &updated))
+	assert.Nil(t, apimeta.FindStatusCondition(updated.Status.Conditions, computev1alpha.ReferencedDataReady))
+}
+
+// TestUngated_RefusalCleared_SelfHealsOnceDelivered verifies that a refusal
+// recorded on an ungated instance clears once the resolver withdraws it and the
+// companion reaches the cell.
+func TestUngated_RefusalCleared_SelfHealsOnceDelivered(t *testing.T) {
+	wd := makeWDWithTerminalError(computev1alpha.ReferencedDataReasonSourceTooLarge, "too large")
+	inst := makeUngatedInstance()
+
+	r, projectClient, _ := newRefDataReconciler(t, []client.Object{inst, wd})
+	reconcileRefData(t, r)
+
+	ctx := context.Background()
+	var current computev1alpha.WorkloadDeployment
+	require.NoError(t, projectClient.Get(ctx, types.NamespacedName{Namespace: refDataTestNamespace, Name: refDataTestDeployment}, &current))
+	current.Annotations = map[string]string{
+		computev1alpha.ExpectedReferencedDataAnnotation: `["` + refDataTestCMToken + `"]`,
+	}
+	require.NoError(t, projectClient.Update(ctx, &current))
+	require.NoError(t, projectClient.Create(ctx, makeCompanionConfigMap(refDataTestCMCompanionName)))
+
+	reconcileRefData(t, r)
+
+	var updated computev1alpha.Instance
+	require.NoError(t, projectClient.Get(ctx,
+		types.NamespacedName{Namespace: refDataTestNamespace, Name: refDataTestInstance}, &updated))
+	cond := apimeta.FindStatusCondition(updated.Status.Conditions, computev1alpha.ReferencedDataReady)
+	require.NotNil(t, cond)
+	assert.Equal(t, metav1.ConditionTrue, cond.Status)
+}
+
+func TestReferencedDataErrorChanged(t *testing.T) {
+	withError := func(v string) *computev1alpha.WorkloadDeployment {
+		wd := makeWDForCell("")
+		if v != "" {
+			wd.Annotations = map[string]string{computev1alpha.ReferencedDataErrorAnnotation: v}
+		}
+		return wd
+	}
+	p := referencedDataErrorChanged()
+
+	assert.True(t, p.Create(event.CreateEvent{Object: withError("x")}))
+	assert.False(t, p.Create(event.CreateEvent{Object: withError("")}))
+	assert.True(t, p.Update(event.UpdateEvent{ObjectOld: withError(""), ObjectNew: withError("x")}), "refusal appears")
+	assert.True(t, p.Update(event.UpdateEvent{ObjectOld: withError("x"), ObjectNew: withError("y")}), "refusal changes")
+	assert.True(t, p.Update(event.UpdateEvent{ObjectOld: withError("x"), ObjectNew: withError("")}), "refusal clears")
+	assert.False(t, p.Update(event.UpdateEvent{ObjectOld: withError("x"), ObjectNew: withError("x")}))
+	assert.False(t, p.Delete(event.DeleteEvent{Object: withError("x")}))
+}
+
+func TestEnqueueInstancesOwnedBy(t *testing.T) {
+	owned := makeUngatedInstance()
+	other := makeUngatedInstance()
+	other.Name = "other-instance"
+	other.OwnerReferences[0].Name = "other-deployment"
+	unowned := makeUngatedInstance()
+	unowned.Name = "unowned-instance"
+	unowned.OwnerReferences = nil
+
+	_, projectClient, _ := newRefDataReconciler(t, []client.Object{owned, other, unowned})
+	reqs := enqueueInstancesOwnedBy(context.Background(), projectClient, refDataTestCluster, makeWDForCell(""))
+
+	require.Len(t, reqs, 1)
+	assert.Equal(t, refDataTestInstance, reqs[0].Name)
+	assert.Equal(t, refDataTestNamespace, reqs[0].Namespace)
+	assert.Equal(t, refDataTestCluster, string(reqs[0].ClusterName))
 }

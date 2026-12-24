@@ -677,6 +677,49 @@ func TestWorkloadDeploymentFederator_AnnotationPropagation(t *testing.T) {
 		"federator must delete the downstream annotation once the project WD no longer carries it")
 }
 
+// TestWorkloadDeploymentFederator_ReferencedDataErrorPropagation verifies the
+// resolver's refusal reaches the downstream WD, and is withdrawn from it once
+// the project WD no longer carries it.
+func TestWorkloadDeploymentFederator_ReferencedDataErrorPropagation(t *testing.T) {
+	t.Parallel()
+
+	refusal, err := encodeTerminalError(computev1alpha.ReferencedDataReasonSourceTooLarge,
+		`ConfigMap "cm-big" in namespace "default" exceeds per-object size limit (1048577 bytes > 1048576 bytes)`)
+	require.NoError(t, err)
+
+	wd := testWorkloadDeployment(withFinalizer, func(w *computev1alpha.WorkloadDeployment) {
+		w.Annotations = map[string]string{
+			computev1alpha.ReferencedDataErrorAnnotation: refusal,
+		}
+	})
+	projectClient := newProjectFakeClient(testProjectNamespace(), wd)
+	karmadaClient := newKarmadaFakeClient()
+	r := newTestFederator(projectClient, karmadaClient)
+
+	ctx := context.Background()
+	_, err = r.Reconcile(ctx, reconcileRequest())
+	require.NoError(t, err)
+
+	karmadaWDKey := types.NamespacedName{Name: testWDName, Namespace: testKarmadaNSStr}
+	var karmadaWD computev1alpha.WorkloadDeployment
+	require.NoError(t, karmadaClient.Get(ctx, karmadaWDKey, &karmadaWD))
+	assert.Equal(t, refusal, karmadaWD.Annotations[computev1alpha.ReferencedDataErrorAnnotation],
+		"federator must carry the resolver's refusal to the downstream WD")
+
+	var projectWD computev1alpha.WorkloadDeployment
+	require.NoError(t, projectClient.Get(ctx, types.NamespacedName{Name: testWDName, Namespace: testProjNS}, &projectWD))
+	delete(projectWD.Annotations, computev1alpha.ReferencedDataErrorAnnotation)
+	require.NoError(t, projectClient.Update(ctx, &projectWD))
+
+	_, err = r.Reconcile(ctx, reconcileRequest())
+	require.NoError(t, err)
+
+	karmadaWD = computev1alpha.WorkloadDeployment{}
+	require.NoError(t, karmadaClient.Get(ctx, karmadaWDKey, &karmadaWD))
+	_, stale := karmadaWD.Annotations[computev1alpha.ReferencedDataErrorAnnotation]
+	assert.False(t, stale, "federator must withdraw the refusal once the project WD drops it")
+}
+
 // TestWorkloadDeploymentFederator_NotFound verifies that a missing
 // WorkloadDeployment is handled gracefully (no error, no action).
 func TestWorkloadDeploymentFederator_NotFound(t *testing.T) {
