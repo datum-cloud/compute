@@ -25,6 +25,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/cluster"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+	"sigs.k8s.io/controller-runtime/pkg/event"
 	"sigs.k8s.io/controller-runtime/pkg/finalizer"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/log"
@@ -474,6 +475,71 @@ type referencedDataResult struct {
 	conditionChanged bool
 }
 
+// reconcileUngatedReferencedData reports referenced-data state for an
+// Instance that carries no ReferencedData gate. Without the gate the runtime
+// starts as soon as the Instance exists, so a source the resolver refused
+// (missing, unreadable, or too large) leaves the runtime waiting on a mount
+// that never arrives. The refusal goes on the Instance so its Ready condition
+// names the cause instead of reading as provisioning.
+//
+// Otherwise it only self-heals a condition left False by an earlier pass, and
+// only once every expected companion is confirmed present on the cell.
+func (r *InstanceReconciler) reconcileUngatedReferencedData(
+	ctx context.Context,
+	cl client.Client,
+	instance *computev1alpha.Instance,
+) (referencedDataResult, time.Duration, error) {
+	if metav1.GetControllerOf(instance) == nil {
+		return referencedDataResult{}, 0, nil
+	}
+	wd, err := r.fetchOwnerWorkloadDeployment(ctx, cl, instance)
+	if apierrors.IsNotFound(err) {
+		return referencedDataResult{}, 0, nil
+	}
+	if err != nil {
+		return referencedDataResult{}, 0, err
+	}
+	if changed, terminal := r.applyTerminalErrorFromWD(ctx, wd, instance); terminal {
+		return referencedDataResult{conditionChanged: changed}, 0, nil
+	}
+
+	existing := apimeta.FindStatusCondition(instance.Status.Conditions, computev1alpha.ReferencedDataReady)
+	if existing == nil || existing.Status == metav1.ConditionTrue {
+		return referencedDataResult{}, 0, nil
+	}
+	annoRaw, hasAnno := wd.Annotations[computev1alpha.ExpectedReferencedDataAnnotation]
+	if !hasAnno || annoRaw == "" {
+		// Resolver hasn't stamped the annotation yet — cannot confirm readiness.
+		return referencedDataResult{}, 0, nil
+	}
+	var expectedTokens []string
+	if err := json.Unmarshal([]byte(annoRaw), &expectedTokens); err != nil {
+		// Malformed annotation — cannot confirm readiness.
+		return referencedDataResult{}, 0, nil
+	}
+	if len(expectedTokens) > 0 {
+		presentByKindName, err := r.listPresentCompanionsByKindName(ctx, cl, instance.Namespace)
+		if err != nil {
+			return referencedDataResult{}, 0, fmt.Errorf("failed listing companion objects during self-heal check: %w", err)
+		}
+		for _, token := range expectedTokens {
+			if _, ok := presentByKindName[token]; !ok {
+				// At least one companion is missing — do not self-heal to True.
+				return referencedDataResult{}, 0, nil
+			}
+		}
+	}
+	// All companions confirmed present (or none expected) — mark ready.
+	changed := apimeta.SetStatusCondition(&instance.Status.Conditions, metav1.Condition{
+		Type:               computev1alpha.ReferencedDataReady,
+		Status:             metav1.ConditionTrue,
+		Reason:             computev1alpha.ReferencedDataReasonReady,
+		Message:            "All referenced companions are available",
+		ObservedGeneration: instance.Generation,
+	})
+	return referencedDataResult{conditionChanged: changed}, 0, nil
+}
+
 // reconcileReferencedDataCondition checks whether all expected companion
 // ConfigMaps/Secrets are present on the cell for the given instance.
 //
@@ -503,57 +569,7 @@ func (r *InstanceReconciler) reconcileReferencedDataCondition(
 		}
 	}
 	if !hasGate {
-		// Gate already gone — ensure condition is Ready if the gate was just
-		// cleared on a previous pass (idempotent).
-		existing := apimeta.FindStatusCondition(instance.Status.Conditions, computev1alpha.ReferencedDataReady)
-		if existing == nil {
-			// Gate never present; nothing to do.
-			return referencedDataResult{}, 0, nil
-		}
-		if existing.Status == metav1.ConditionTrue {
-			// Already marked ready — nothing to do.
-			return referencedDataResult{}, 0, nil
-		}
-		// Gate is absent but condition is not True. Only self-heal to True when we
-		// can confirm that all companions are actually present — fetching the WD
-		// annotation to validate. If the annotation is absent (resolver hasn't
-		// finished yet) or companions are still missing, leave the condition alone
-		// rather than falsely reporting Ready.
-		wd, err := r.fetchOwnerWorkloadDeployment(ctx, cl, instance)
-		if err != nil {
-			return referencedDataResult{}, 0, err
-		}
-		annoRaw, hasAnno := wd.Annotations[computev1alpha.ExpectedReferencedDataAnnotation]
-		if !hasAnno || annoRaw == "" {
-			// Resolver hasn't stamped the annotation yet — cannot confirm readiness.
-			return referencedDataResult{}, 0, nil
-		}
-		var expectedTokens []string
-		if err := json.Unmarshal([]byte(annoRaw), &expectedTokens); err != nil {
-			// Malformed annotation — cannot confirm readiness.
-			return referencedDataResult{}, 0, nil
-		}
-		if len(expectedTokens) > 0 {
-			presentByKindName, err := r.listPresentCompanionsByKindName(ctx, cl, instance.Namespace)
-			if err != nil {
-				return referencedDataResult{}, 0, fmt.Errorf("failed listing companion objects during self-heal check: %w", err)
-			}
-			for _, token := range expectedTokens {
-				if _, ok := presentByKindName[token]; !ok {
-					// At least one companion is missing — do not self-heal to True.
-					return referencedDataResult{}, 0, nil
-				}
-			}
-		}
-		// All companions confirmed present (or none expected) — mark ready.
-		changed := apimeta.SetStatusCondition(&instance.Status.Conditions, metav1.Condition{
-			Type:               computev1alpha.ReferencedDataReady,
-			Status:             metav1.ConditionTrue,
-			Reason:             computev1alpha.ReferencedDataReasonReady,
-			Message:            "All referenced companions are available",
-			ObservedGeneration: instance.Generation,
-		})
-		return referencedDataResult{conditionChanged: changed}, 0, nil
+		return r.reconcileUngatedReferencedData(ctx, cl, instance)
 	}
 
 	// Stamp the gate-start annotation once so we can measure duration later.
@@ -2317,6 +2333,19 @@ func (r *InstanceReconciler) SetupWithManager(
 		)
 	}
 
+	// The resolver's refusal reaches the cell on the owning WorkloadDeployment,
+	// and an ungated Instance has no requeue of its own to pick it up later.
+	b = b.Watches(
+		&computev1alpha.WorkloadDeployment{},
+		func(clusterName multicluster.ClusterName, cl cluster.Cluster) handler.TypedEventHandler[client.Object, mcreconcile.Request] {
+			return handler.TypedEnqueueRequestsFromMapFunc(func(ctx context.Context, obj client.Object) []mcreconcile.Request {
+				return enqueueInstancesOwnedBy(ctx, cl.GetClient(), string(clusterName), obj)
+			})
+		},
+		mcbuilder.WithEngageWithLocalCluster(false),
+		mcbuilder.WithPredicates(referencedDataErrorChanged()),
+	)
+
 	return b.
 		// Watch companion ConfigMaps: when one arrives (or is updated) re-queue all
 		// Instances in the namespace so they can attempt gate-clearing.
@@ -2339,6 +2368,48 @@ func (r *InstanceReconciler) SetupWithManager(
 		}).
 		WithOptions(mccontroller.Options{MaxConcurrentReconciles: objectConcurrentReconciles}).
 		Complete(r)
+}
+
+// referencedDataErrorChanged passes a WorkloadDeployment event only when the
+// resolver's refusal on it appears, changes, or clears. Every other change to
+// the deployment is already covered by the Instance's own events.
+func referencedDataErrorChanged() predicate.Funcs {
+	value := func(obj client.Object) string {
+		return obj.GetAnnotations()[computev1alpha.ReferencedDataErrorAnnotation]
+	}
+	return predicate.Funcs{
+		CreateFunc:  func(e event.CreateEvent) bool { return value(e.Object) != "" },
+		UpdateFunc:  func(e event.UpdateEvent) bool { return value(e.ObjectOld) != value(e.ObjectNew) },
+		DeleteFunc:  func(event.DeleteEvent) bool { return false },
+		GenericFunc: func(event.GenericEvent) bool { return false },
+	}
+}
+
+// enqueueInstancesOwnedBy returns reconcile requests for every Instance in the
+// deployment's namespace that the deployment controls.
+func enqueueInstancesOwnedBy(
+	ctx context.Context,
+	cl client.Client,
+	clusterName string,
+	deployment client.Object,
+) []mcreconcile.Request {
+	var instanceList computev1alpha.InstanceList
+	if err := cl.List(ctx, &instanceList, client.InNamespace(deployment.GetNamespace())); err != nil {
+		log.FromContext(ctx).Error(err, "failed listing instances for deployment watch", "namespace", deployment.GetNamespace())
+		return nil
+	}
+	var requests []mcreconcile.Request
+	for _, inst := range instanceList.Items {
+		owner := metav1.GetControllerOf(&inst)
+		if owner == nil || owner.Kind != kindWorkloadDeployment || owner.Name != deployment.GetName() {
+			continue
+		}
+		requests = append(requests, mcreconcile.Request{
+			Request:     reconcile.Request{NamespacedName: types.NamespacedName{Namespace: inst.Namespace, Name: inst.Name}},
+			ClusterName: multicluster.ClusterName(clusterName),
+		})
+	}
+	return requests
 }
 
 // enqueueInstancesInNamespace returns reconcile requests for every Instance

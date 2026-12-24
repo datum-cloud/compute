@@ -493,6 +493,18 @@ func (r *WorkloadDeploymentFederator) upsertDownstreamDeployment(
 		} else {
 			delete(kd.Annotations, computev1alpha.ExpectedReferencedDataAnnotation)
 		}
+		// The resolver's refusal (a referenced object missing, unreadable, or too
+		// large) reaches the cell only through this annotation, because status
+		// never flows hub->cell. Without it the cell reports the deployment as
+		// provisioning forever, and so does the workload above it.
+		if anno, ok := deployment.Annotations[computev1alpha.ReferencedDataErrorAnnotation]; ok {
+			if kd.Annotations == nil {
+				kd.Annotations = make(map[string]string)
+			}
+			kd.Annotations[computev1alpha.ReferencedDataErrorAnnotation] = anno
+		} else {
+			delete(kd.Annotations, computev1alpha.ReferencedDataErrorAnnotation)
+		}
 		// Propagate the suspend request so the cell can act on it: Status is
 		// never pushed hub->cell (only pulled cell->hub in
 		// syncStatusFromDownstream), so SuspendedAnnotation is the only channel
