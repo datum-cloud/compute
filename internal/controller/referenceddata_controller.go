@@ -317,8 +317,8 @@ type ReferencedDataControllerOptions struct {
 //  3. Stamp the finalizer.
 //  4. Read each source via the ProjectConfigSecretReader (falling back to a
 //     LocalReader when none is configured).
-//  5. Enforce the per-object (1 MiB), delivered, and optional aggregate size limits. On
-//     breach set ReferencedDataReady=False/SourceTooLarge and return.
+//  5. Enforce the per-object (1 MiB), delivered, and optional aggregate size
+//     limits. On breach set ReferencedDataReady=False/SourceTooLarge and return.
 //  6. Materialise one shared companion per (kind, source-name) in the WD's
 //     namespace using a companionWriter. Track referencing WDs in a companion
 //     annotation (ref-count).
