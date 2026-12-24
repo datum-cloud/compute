@@ -95,16 +95,16 @@ func SetDefaults_WorkloadOperator(obj *WorkloadOperator) {
 
 // ReferencedDataConfig holds size-limit knobs for the ReferencedDataController.
 // Both limits default to zero, which causes the controller to use its built-in
-// defaults (256 KiB per object, 1 MiB aggregate per WorkloadDeployment).
+// defaults (1 MiB per object, no aggregate limit per WorkloadDeployment).
 type ReferencedDataConfig struct {
 	// PerObjectLimitBytes is the maximum allowed byte size for a single
 	// companion ConfigMap or Secret (sum of all Data + BinaryData values).
-	// A value of 0 uses the built-in default of 256 KiB.
+	// A value of 0 uses the built-in default of 1 MiB, the API server's limit.
 	PerObjectLimitBytes int64 `json:"perObjectLimitBytes,omitempty"`
 
 	// AggregateLimitBytes is the maximum allowed aggregate byte size across
 	// all companion objects for a single WorkloadDeployment.
-	// A value of 0 uses the built-in default of 1 MiB.
+	// A value of 0 means no aggregate limit.
 	AggregateLimitBytes int64 `json:"aggregateLimitBytes,omitempty"`
 
 	// ResolverUsernames lists the authenticated users allowed to write the

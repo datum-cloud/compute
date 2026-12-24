@@ -220,9 +220,12 @@ this list before you plan.
    first volume attached must be a bootable disk populated by an Ubuntu image.
    First, not merely present.
 
-7. **ConfigMaps and Secrets have size limits**: 256 KiB per object, and 1 MiB
-   for everything one workload references put together. Over either and the
-   workload reports `SourceTooLarge` rather than failing at create.
+7. **ConfigMaps and Secrets have size limits**: 1 MiB per object, the most
+   Kubernetes allows, with no limit on how many one workload references. Data that grows
+   when encoded for delivery (binary data, or text heavy in quotes,
+   backslashes, `<`, `>`, `&`, or control characters) is also refused past
+   about 1.4 MiB encoded. Over either and the workload reports
+   `SourceTooLarge` rather than failing at create.
 
 8. **A port is not a public URL.** `ports` plus the ingress rule the render
    emits makes the port reachable on the instance's own address — that is the

@@ -821,7 +821,7 @@ func makeUngatedInstance() *computev1alpha.Instance {
 // on Ready, instead of reading as provisioning while its runtime waits on a
 // mount that never arrives.
 func TestUngated_TerminalAnnotation_SurfacesOnReady(t *testing.T) {
-	msg := `ConfigMap "cm-big" in namespace "default" exceeds per-object size limit (262145 bytes > 262144 bytes)`
+	msg := `ConfigMap "cm-big" in namespace "default" exceeds per-object size limit (1048577 bytes > 1048576 bytes)`
 	wd := makeWDWithTerminalError(computev1alpha.ReferencedDataReasonSourceTooLarge, msg)
 	inst := makeUngatedInstance()
 

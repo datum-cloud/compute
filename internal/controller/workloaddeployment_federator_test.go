@@ -684,7 +684,7 @@ func TestWorkloadDeploymentFederator_ReferencedDataErrorPropagation(t *testing.T
 	t.Parallel()
 
 	refusal, err := encodeTerminalError(computev1alpha.ReferencedDataReasonSourceTooLarge,
-		`ConfigMap "cm-big" in namespace "default" exceeds per-object size limit (262145 bytes > 262144 bytes)`)
+		`ConfigMap "cm-big" in namespace "default" exceeds per-object size limit (1048577 bytes > 1048576 bytes)`)
 	require.NoError(t, err)
 
 	wd := testWorkloadDeployment(withFinalizer, func(w *computev1alpha.WorkloadDeployment) {

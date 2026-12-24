@@ -371,7 +371,7 @@ func TestReferencedData_TerminalErrorAnnotationCleared(t *testing.T) {
 // all three terminal reason codes (SourceNotFound, SourceUnauthorized,
 // SourceTooLarge) each result in the terminal-error annotation being stamped.
 func TestReferencedData_TerminalErrorAnnotationStampedForEachReason(t *testing.T) {
-	bigData := make([]byte, 300*1024) // 300 KiB > 256 KiB default
+	bigData := make([]byte, corev1.MaxSecretSize+1) // one byte over the 1 MiB default
 
 	tests := []struct {
 		name           string
@@ -483,7 +483,7 @@ func TestReferencedData_SourceTooLarge_PerObject(t *testing.T) {
 	cmName := rdTestFatConfig
 	companionName := referenceddata.CompanionName("ConfigMap", cmName)
 
-	bigData := make([]byte, 300*1024) // 300 KiB > 256 KiB default
+	bigData := make([]byte, corev1.MaxSecretSize+1) // one byte over the 1 MiB default
 	srcCM := &corev1.ConfigMap{
 		ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: cmName},
 		BinaryData: map[string][]byte{rdTestBlobKey: bigData},
@@ -1885,4 +1885,92 @@ func TestReferencedData_SourceNameAtLimit_Accepted(t *testing.T) {
 	// The companion keeps the source name verbatim, which is what lets the
 	// instance's volume reference resolve without a translation step.
 	assert.Contains(t, wd.Annotations[computev1alpha.ExpectedReferencedDataAnnotation], cmName)
+}
+
+// resolveSources runs two resolver passes over one WorkloadDeployment
+// referencing the given ConfigMaps, using default limits, and returns its
+// ReferencedDataReady condition.
+func resolveSources(t *testing.T, sources ...*corev1.ConfigMap) *metav1.Condition {
+	t.Helper()
+	ns := rdTestNamespace
+	volumes := make([]computev1alpha.InstanceVolume, 0, len(sources))
+	objs := make([]client.Object, 0, len(sources)+1)
+	for i, src := range sources {
+		src.Namespace = ns
+		objs = append(objs, src)
+		volumes = append(volumes, computev1alpha.InstanceVolume{
+			Name: fmt.Sprintf("vol%d", i),
+			VolumeSource: computev1alpha.VolumeSource{
+				ConfigMap: &corev1.ConfigMapVolumeSource{LocalObjectReference: corev1.LocalObjectReference{Name: src.Name}},
+			},
+		})
+	}
+	wd := makeWD(ns, rdTestWD1, computev1alpha.InstanceTemplateSpec{Spec: computev1alpha.InstanceSpec{Volumes: volumes}})
+	objs = append(objs, wd)
+
+	cl := fake.NewClientBuilder().
+		WithScheme(rdTestScheme(t)).
+		WithObjects(objs...).
+		WithStatusSubresource(wd).
+		Build()
+	c, clusterName := newRDController(t, cl, nil)
+	reconcileWD(t, c, clusterName, ns, rdTestWD1)
+	reconcileWD(t, c, clusterName, ns, rdTestWD1)
+
+	wd = getWD(t, cl, types.NamespacedName{Namespace: ns, Name: rdTestWD1})
+	cond := apimeta.FindStatusCondition(wd.Status.Conditions, computev1alpha.ReferencedDataReady)
+	require.NotNil(t, cond)
+	return cond
+}
+
+// TestReferencedData_SizeLimitsMatchPods verifies the default limits accept
+// what a Pod could mount: any object up to the API server's 1 MiB limit, and
+// any number of them together.
+func TestReferencedData_SizeLimitsMatchPods(t *testing.T) {
+	tests := []struct {
+		name    string
+		sources []*corev1.ConfigMap
+	}{
+		{
+			name: "binary data at the 1 MiB limit",
+			sources: []*corev1.ConfigMap{{
+				ObjectMeta: metav1.ObjectMeta{Name: "full-binary"},
+				BinaryData: map[string][]byte{rdTestBlobKey: make([]byte, corev1.MaxSecretSize)},
+			}},
+		},
+		{
+			name: "plain text at the 1 MiB limit",
+			sources: []*corev1.ConfigMap{{
+				ObjectMeta: metav1.ObjectMeta{Name: "full-text"},
+				Data:       map[string]string{rdTestBlobKey: strings.Repeat("a", corev1.MaxSecretSize)},
+			}},
+		},
+		{
+			name: "two sources totaling 1.6 MiB",
+			sources: []*corev1.ConfigMap{
+				{ObjectMeta: metav1.ObjectMeta{Name: "part-a"}, BinaryData: map[string][]byte{rdTestBlobKey: make([]byte, 800*1024)}},
+				{ObjectMeta: metav1.ObjectMeta{Name: "part-b"}, BinaryData: map[string][]byte{rdTestBlobKey: make([]byte, 800*1024)}},
+			},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			cond := resolveSources(t, tc.sources...)
+			assert.Equal(t, metav1.ConditionTrue, cond.Status, cond.Message)
+		})
+	}
+}
+
+// TestReferencedData_SourceTooLarge_Encoded verifies that an object under the
+// 1 MiB limit is still refused, with a message saying why, when its data grows
+// past what a Karmada Work can hold once encoded as JSON.
+func TestReferencedData_SourceTooLarge_Encoded(t *testing.T) {
+	cond := resolveSources(t, &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{Name: "quoted"},
+		Data:       map[string]string{rdTestBlobKey: strings.Repeat(`"`, 800*1024)},
+	})
+	assert.Equal(t, metav1.ConditionFalse, cond.Status)
+	assert.Equal(t, computev1alpha.ReferencedDataReasonSourceTooLarge, cond.Reason)
+	assert.Contains(t, cond.Message, `ConfigMap "quoted"`)
+	assert.Contains(t, cond.Message, "once encoded")
 }

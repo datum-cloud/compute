@@ -52,12 +52,18 @@ const (
 	companionRefCountAnnotation = "compute.datumapis.com/referenced-by"
 
 	// defaultPerObjectLimitBytes is the default maximum byte size of a single
-	// companion object (ConfigMap or Secret Data + BinaryData). 256 KiB.
-	defaultPerObjectLimitBytes = 256 * 1024
+	// companion object (ConfigMap or Secret Data + BinaryData). It matches the
+	// API server's own limit, so anything a Pod could mount is accepted.
+	defaultPerObjectLimitBytes = corev1.MaxSecretSize
 
-	// defaultAggregateLimitBytes is the default maximum aggregate byte size of
-	// all companion objects for a single WorkloadDeployment. 1 MiB.
-	defaultAggregateLimitBytes = 1024 * 1024
+	// maxDeliveredBytes caps a companion's data once encoded as JSON, which is
+	// how Karmada stores it inside a Work. etcd refuses a request over 1.5 MiB,
+	// and a refused Work leaves the companion undelivered with no error on any
+	// object the customer can read. Text heavy in quotes, backslashes, or
+	// control characters, and all binary data, grows when encoded, so an object
+	// under defaultPerObjectLimitBytes can still exceed this. The 64 KiB of
+	// headroom covers the Work's own metadata and the companion's annotations.
+	maxDeliveredBytes = 1536*1024 - 64*1024
 
 	// kindConfigMap and kindSecret are the literal kind strings used in
 	// referenceddata.ObjectRef to avoid repeated string literals.
@@ -292,12 +298,12 @@ type ReferencedDataControllerOptions struct {
 
 	// PerObjectLimitBytes is the maximum allowed byte size for a single
 	// companion object (sum of all Data + BinaryData values). Defaults to
-	// defaultPerObjectLimitBytes (256 KiB).
+	// defaultPerObjectLimitBytes (1 MiB).
 	PerObjectLimitBytes int64
 
 	// AggregateLimitBytes is the maximum allowed aggregate byte size across all
-	// companion objects for a single WorkloadDeployment. Defaults to
-	// defaultAggregateLimitBytes (1 MiB).
+	// companion objects for a single WorkloadDeployment. Zero means no
+	// aggregate limit, as with a Pod.
 	AggregateLimitBytes int64
 }
 
@@ -311,7 +317,7 @@ type ReferencedDataControllerOptions struct {
 //  3. Stamp the finalizer.
 //  4. Read each source via the ProjectConfigSecretReader (falling back to a
 //     LocalReader when none is configured).
-//  5. Enforce per-object (256 KiB) and aggregate (1 MiB) size limits. On
+//  5. Enforce the per-object (1 MiB), delivered, and optional aggregate size limits. On
 //     breach set ReferencedDataReady=False/SourceTooLarge and return.
 //  6. Materialise one shared companion per (kind, source-name) in the WD's
 //     namespace using a companionWriter. Track referencing WDs in a companion
@@ -607,9 +613,6 @@ func (r *ReferencedDataController) resolveAndValidateSources(
 		perObjLimit = defaultPerObjectLimitBytes
 	}
 	aggLimit := r.opts.AggregateLimitBytes
-	if aggLimit <= 0 {
-		aggLimit = defaultAggregateLimitBytes
-	}
 
 	sources := make([]sourceResult, 0, len(refs))
 	var aggregateBytes int64
@@ -646,8 +649,17 @@ func (r *ReferencedDataController) resolveAndValidateSources(
 				message: fmt.Sprintf("%s %q in namespace %q exceeds per-object size limit (%d bytes > %d bytes)", ref.Kind, ref.Name, ref.Namespace, sz, perObjLimit),
 			}
 		}
+		if encoded := deliveredSize(src); encoded > maxDeliveredBytes {
+			if optional {
+				continue
+			}
+			return nil, &conditionError{
+				reason:  computev1alpha.ReferencedDataReasonSourceTooLarge,
+				message: fmt.Sprintf("%s %q in namespace %q is too large to deliver to a cell once encoded (%d bytes > %d bytes); binary data and text with many quotes, backslashes, or control characters grow when encoded", ref.Kind, ref.Name, ref.Namespace, encoded, maxDeliveredBytes),
+			}
+		}
 		aggregateBytes += sz
-		if aggregateBytes > aggLimit {
+		if aggLimit > 0 && aggregateBytes > aggLimit {
 			return nil, &conditionError{
 				reason:  computev1alpha.ReferencedDataReasonSourceTooLarge,
 				message: fmt.Sprintf("aggregate referenced data for WorkloadDeployment exceeds limit (%d bytes > %d bytes)", aggregateBytes, aggLimit),
@@ -1360,6 +1372,27 @@ func configMapSize(cm *corev1.ConfigMap) int64 {
 	}
 	for _, v := range cm.BinaryData {
 		n += int64(len(v))
+	}
+	return n
+}
+
+// deliveredSize returns the byte size of a source's data encoded as JSON, the
+// form Karmada stores it in.
+func deliveredSize(src *sourceResult) int64 {
+	var parts []any
+	switch {
+	case src.cm != nil:
+		parts = []any{src.cm.Data, src.cm.BinaryData}
+	case src.secret != nil:
+		parts = []any{src.secret.Data}
+	}
+	var n int64
+	for _, p := range parts {
+		b, err := json.Marshal(p)
+		if err != nil {
+			continue
+		}
+		n += int64(len(b))
 	}
 	return n
 }
