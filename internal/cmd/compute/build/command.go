@@ -20,6 +20,7 @@ type Options struct {
 	Dockerfile         string
 	DockerfileExplicit bool
 	Fix                bool
+	InsecureRegistries []string
 	Kraftfile          string
 	LastBuildLog       string
 	Output             string
@@ -49,6 +50,20 @@ project packages successfully before deciding where to write or publish it.
 Use --output to write an OCI archive, write an OCI layout directory, or publish
 to a registry reference. Registry-looking outputs ask for confirmation before
 pushing; pass --push to skip that confirmation in CI.
+
+Pushes use HTTPS. A registry that only speaks plain HTTP, such as a registry:2
+instance on your project's private network, needs --insecure-registry HOST[:PORT]
+(repeat the flag for more than one). No host is allowed plain HTTP unless you
+name it, including names on the project's private network. An allowed
+registry is still tried over HTTPS first. datumctl does the push itself, so the
+flag covers every registry call it makes; it has no effect on --kraftfile
+builds, which are delegated to the unikraft CLI.
+
+Compute pulls images anonymously. When you push to a registry such as
+registry.example/hello:v1, with no folder in front of the name, the runtime was
+observed to look for official/hello on that registry, so push to
+registry.example/official/hello:v1 instead. Build prints a warning when the
+reference has no folder.
 
 For most projects, the default workflow is just a Dockerfile and a build context:
 
@@ -83,6 +98,10 @@ datumctl compute build .
 
 # Publish to a registry
 datumctl compute build --push --output ghcr.io/acme/api:latest .
+
+# Push to a plain-HTTP registry on the project's private network
+datumctl compute build --push --insecure-registry reg.example.com:5000 \
+  --output reg.example.com:5000/official/api:latest .
 
 # Write an OCI archive
 datumctl compute build --output ./compute-image.tar .
@@ -121,6 +140,7 @@ datumctl compute build --buildkit-host docker-container://buildx_buildkit_defaul
 	cmd.Flags().StringVar(&opts.BuildkitHost, "buildkit-host", "", "BuildKit address to build with (default: $BUILDKIT_HOST, then your container engine's BuildKit)")
 	cmd.Flags().StringVarP(&opts.Dockerfile, "file", "f", "Dockerfile", "Path to Dockerfile")
 	cmd.Flags().BoolVar(&opts.Fix, "fix", false, "Apply safe exact-line fixes to the selected Dockerfile and rebuild (implies --analyze)")
+	cmd.Flags().StringArrayVar(&opts.InsecureRegistries, "insecure-registry", nil, insecureRegistryUsage)
 	cmd.Flags().StringVar(&opts.Kraftfile, "kraftfile", "", "Advanced: delegate the build to the unikraft CLI using this Kraftfile")
 	cmd.Flags().StringVarP(&opts.Output, "output", "o", "", "Output destination: registry ref, .tar OCI archive, or local OCI layout directory")
 	cmd.Flags().BoolVar(&opts.Push, "push", false, "Push registry output without confirmation")

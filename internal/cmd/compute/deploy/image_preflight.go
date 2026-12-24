@@ -5,6 +5,8 @@ package deploy
 import (
 	"context"
 	"fmt"
+	"io"
+	"os"
 	"slices"
 	"strings"
 
@@ -18,6 +20,9 @@ import (
 // isolationUnikernel is the RuntimeClass isolation boundary of unikernels,
 // the one tier that boots Compute images and nothing else.
 const isolationUnikernel = "unikernel"
+
+// preflightWarnings is where checks that warn without blocking write.
+var preflightWarnings io.Writer = os.Stderr
 
 type imagePlatformsFunc func(ctx context.Context, image string) ([]string, error)
 
@@ -50,6 +55,13 @@ func checkImageRuntimeIn(ctx context.Context, c client.Client, image, class stri
 	if selected == nil {
 		return nil
 	}
+	unikernel := selected.Spec.Isolation.Boundary == isolationUnikernel
+	if unikernel {
+		// Needs no registry call, so it also runs when the lookup below can't.
+		if warning := build.OfficialRepoWarning(image); warning != "" {
+			fmt.Fprintln(preflightWarnings, warning)
+		}
+	}
 	got, err := platforms(ctx, image)
 	if err != nil || len(got) == 0 {
 		return nil
@@ -57,7 +69,6 @@ func checkImageRuntimeIn(ctx context.Context, c client.Client, image, class stri
 
 	hasCompute := slices.ContainsFunc(got, build.IsComputePlatform)
 	hasContainer := slices.ContainsFunc(got, func(p string) bool { return !build.IsComputePlatform(p) })
-	unikernel := selected.Spec.Isolation.Boundary == isolationUnikernel
 	switch {
 	case unikernel && !hasCompute:
 		msg := fmt.Sprintf("image %q is a container image (%s), and the %q runtime class only boots images built for the MicroVM runtime.\n\n"+
