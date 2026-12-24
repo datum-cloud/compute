@@ -197,13 +197,13 @@ importers:
     dependencies:
       '@datum-cloud/datum-ui':
         specifier: 3.16.0
-        version: 3.16.0(c33a5c7d14bad51c667d4a1ee2e5a019)
+        version: 3.16.0(55b8ea25e1e95de76c5abe1e4fb94c89)
       '@tanstack/react-query':
         specifier: 5.102.8
         version: 5.102.8(react@19.3.1)
       '@tanstack/react-table':
         specifier: ^9.3.1
-        version: 9.3.5(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+        version: 9.3.6(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@tanstack/react-virtual':
         specifier: ^3.14.26
         version: 3.14.34(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -1510,8 +1510,8 @@ packages:
       '@types/react':
         optional: true
 
-  '@tanstack/react-table@9.3.5':
-    resolution: {integrity: sha512-e5R8X54hnx4O+RGa0xxZrtq0gKKPwF0RA1uO1Yok1bxhFUR3s0sfXfXWcFSLAYO3gu+qZodctBHd9Cb/5VQSQw==}
+  '@tanstack/react-table@9.3.6':
+    resolution: {integrity: sha512-sUtQqbMKp1/Fo4/nKR53z1MFJJsivT6Y8ELyOZEBaZP6PlDIRWvbenQYx3c+7M3YsEnklSIyZXP07DATjA5PcA==}
     engines: {node: '>=20'}
     peerDependencies:
       react: '>=18'
@@ -1525,8 +1525,8 @@ packages:
   '@tanstack/store@0.11.3':
     resolution: {integrity: sha512-/Mt3h2Qe67HmRMc5SJ+8jM2Fp7O4fBbwOlS0ujUvx34KgAvkvdLSHrJatv0PJG5fbvlDsACTawMMY4ptCpVI8w==}
 
-  '@tanstack/table-core@9.3.5':
-    resolution: {integrity: sha512-1kKbQud+C0dmai7M9UCUtEYoF/ivDNSSw6USWClWA2VwMbUOUSU9OZT8OPuO8nUNQhiNaBzpkDAbFWrW4mRQ7g==}
+  '@tanstack/table-core@9.3.6':
+    resolution: {integrity: sha512-s9KpU6okFquRMq/c6J3shXaESyTzInKRESP6OZA3Kka6ywEOGk0rSa1NFyEikLidouSZ8FWGLcCO4cbPfC7k9A==}
     engines: {node: '>=20'}
 
   '@tanstack/virtual-core@3.20.0':
@@ -2752,7 +2752,7 @@ snapshots:
     dependencies:
       ai: 7.0.161(zod@4.6.7)
 
-  '@datum-cloud/datum-ui@3.16.0(c33a5c7d14bad51c667d4a1ee2e5a019)':
+  '@datum-cloud/datum-ui@3.16.0(55b8ea25e1e95de76c5abe1e4fb94c89)':
     dependencies:
       '@datum-cloud/datum-ui-assistant-core': 0.2.0(ai@7.0.161(zod@4.6.7))
       '@radix-ui/react-avatar': 1.2.6(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -2783,7 +2783,7 @@ snapshots:
       tw-animate-css: 1.4.0
     optionalDependencies:
       '@monaco-editor/react': 4.7.0(monaco-editor@0.52.2)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
-      '@tanstack/react-table': 9.3.5(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@tanstack/react-table': 9.3.6(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@tanstack/react-virtual': 3.14.34(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       ai: 7.0.161(zod@4.6.7)
       date-fns: 4.4.0
@@ -3646,10 +3646,10 @@ snapshots:
     optionalDependencies:
       '@types/react': 19.3.4
 
-  '@tanstack/react-table@9.3.5(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
+  '@tanstack/react-table@9.3.6(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
     dependencies:
       '@tanstack/react-store': 0.11.4(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
-      '@tanstack/table-core': 9.3.5
+      '@tanstack/table-core': 9.3.6
       react: 19.3.1
     transitivePeerDependencies:
       - '@types/react'
@@ -3663,7 +3663,7 @@ snapshots:
 
   '@tanstack/store@0.11.3': {}
 
-  '@tanstack/table-core@9.3.5':
+  '@tanstack/table-core@9.3.6':
     dependencies:
       '@tanstack/store': 0.11.3
 
