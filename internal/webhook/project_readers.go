@@ -15,7 +15,7 @@ import (
 	consumerprovider "go.miloapis.com/service-catalog/pkg/multicluster-runtime/consumer"
 )
 
-// ProjectReaders hands out uncached readers for project control planes.
+// ProjectReaders hands out uncached clients for project control planes.
 //
 // Admission for a project can arrive before the multicluster provider has
 // engaged that project. Service-catalog installs a service's resources the
@@ -25,7 +25,7 @@ import (
 // cluster, and reading through these readers lets it admit the install
 // instead of denying it until engagement catches up.
 //
-// All readers share one HTTP client and one REST mapper, so building one per
+// All clients share one HTTP client and one REST mapper, so building one per
 // request costs no connections or discovery round trips.
 type ProjectReaders struct {
 	base       *rest.Config
@@ -61,6 +61,13 @@ func NewProjectReaders(base *rest.Config, mapperProject string, scheme *runtime.
 
 // Reader returns an uncached reader for the named project's control plane.
 func (r *ProjectReaders) Reader(project string) (client.Reader, error) {
+	return r.Client(project)
+}
+
+// Client returns an uncached client for the named project's control plane.
+// Workload admission needs a client because its access checks create
+// SubjectAccessReviews in the same control plane.
+func (r *ProjectReaders) Client(project string) (client.Client, error) {
 	cfg, err := consumerprovider.ProjectRestConfig(r.base, project)
 	if err != nil {
 		return nil, err
