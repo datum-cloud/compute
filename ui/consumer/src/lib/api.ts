@@ -335,18 +335,18 @@ export function useComputeEnablement(projectId: string | undefined): ComputeEnab
 // ── Demo workload: "Global Mesh" ────────────────────────────────────────
 //
 // The Workloads page's "Try the Demo!" card creates the same four objects
-// this manifest does — one microvm instance in DFW, simulating a
+// this manifest does — one general-purpose instance in DFW, simulating a
 // six-region mesh (DEMO_MODE=simulate), reachable over a public HTTPProxy URL
 // so it shows up with live "Requests" metrics like any other published
-// workload. No credentials Secret is needed: the microvm image pulls
+// workload. No credentials Secret is needed: the image pulls
 // anonymously. When the project already has exactly one Network (the one the
 // home page asks a new project to create), the demo joins it and skips the
 // Network below. Names below are per-deploy
 // (`datum-demo-<suffix>` / `datum-demo-net-<suffix>`) rather than fixed, and
 // every object carries `app.kubernetes.io/managed-by: compute-portal-demo` —
-// see `randomDemoSuffix`/`DEMO_LABELS` below. Verified on staging 2026-09-17
-// with an earlier image; the image is now the Datum-owned build that
-// datum-labs/compute-network-demo publishes, pinned by its index digest:
+// see `randomDemoSuffix`/`DEMO_LABELS` below. Verified on staging 2026-12-30
+// with the image below, the Datum-owned build that
+// datum-labs/compute-network-demo publishes, pinned by its digest:
 //
 //   apiVersion: networking.datumapis.com/v1alpha
 //   kind: Network
@@ -366,12 +366,12 @@ export function useComputeEnablement(projectId: string | undefined): ComputeEnab
 //         networkInterfaces:
 //         - {name: eth0, ipFamilies: [IPv6], network: {name: datum-demo-net-<suffix>}}
 //         runtime:
-//           class: microvm
+//           class: general-purpose
 //           resources: {instanceType: datumcloud-d1-standard-2}
 //           sandbox:
 //             containers:
 //             - name: mesh
-//               image: ghcr.io/datum-labs/compute-network-demo-microvm@sha256:09ee77e7b627febc7c4c26388dcb9599beb18b9505235d99c6557b9e2ac3b9a0
+//               image: ghcr.io/datum-labs/compute-network-demo@sha256:cbe0720dfdfb445773338f6d201f92bcde3d4afb9871cd4021a011594bdeac2c
 //               ports: [{name: http, port: 8080, protocol: TCP}]
 //               env: [{name: DEMO_MODE, value: simulate}]
 //               securityContext:
@@ -441,14 +441,14 @@ function demoWorkloadPayload(workloadName: string, networkName: string) {
             { name: 'eth0', ipFamilies: ['IPv6'], network: { name: networkName } },
           ],
           runtime: {
-            class: 'microvm',
+            class: 'general-purpose',
             resources: { instanceType: 'datumcloud-d1-standard-2' },
             sandbox: {
               containers: [
                 {
                   name: 'mesh',
                   image:
-                    'ghcr.io/datum-labs/compute-network-demo-microvm@sha256:09ee77e7b627febc7c4c26388dcb9599beb18b9505235d99c6557b9e2ac3b9a0',
+                    'ghcr.io/datum-labs/compute-network-demo@sha256:cbe0720dfdfb445773338f6d201f92bcde3d4afb9871cd4021a011594bdeac2c',
                   ports: [{ name: 'http', port: 8080, protocol: 'TCP' }],
                   env: [{ name: 'DEMO_MODE', value: 'simulate' }],
                   securityContext: {
