@@ -34,10 +34,7 @@ jobs:
       matrix:
         include:
           - plugin: consumer
-            test: true
-          # ui/provider has no tests yet.
           - plugin: provider
-            test: false
     defaults:
       run:
         working-directory: ui/${{ matrix.plugin }}
@@ -66,5 +63,4 @@ jobs:
         run: pnpm typecheck
 
       - name: Unit tests
-        if: matrix.test
         run: pnpm test
