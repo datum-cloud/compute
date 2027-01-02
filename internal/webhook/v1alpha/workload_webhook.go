@@ -27,12 +27,14 @@ import (
 // SetupWorkloadWebhookWithManager will setup the manager to manage workload
 // webhooks. instanceTypeDefault is the instance type stamped onto a new
 // Workload that names none; an empty value leaves the field empty, as before
-// this defaulting existed.
-func SetupWorkloadWebhookWithManager(mgr mcmanager.Manager, locationSource locations.Source, instanceTypeDefault string) error {
+// this defaulting existed. When readers is set, admission uses the project
+// control plane directly instead of waiting for its cluster to be engaged.
+func SetupWorkloadWebhookWithManager(mgr mcmanager.Manager, locationSource locations.Source, readers *computewebhook.ProjectReaders, instanceTypeDefault string) error {
 
 	webhook := &workloadWebhook{
 		mgr:                 mgr,
 		locationSource:      locationSource,
+		readers:             readers,
 		instanceTypeDefault: instanceTypeDefault,
 	}
 
@@ -51,6 +53,7 @@ func SetupWorkloadWebhookWithManager(mgr mcmanager.Manager, locationSource locat
 type workloadWebhook struct {
 	mgr            mcmanager.Manager
 	locationSource locations.Source
+	readers        *computewebhook.ProjectReaders
 
 	// instanceTypeDefault is the instance type stamped onto a new Workload
 	// that names none. Empty means the operator has configured no default;
@@ -370,7 +373,14 @@ func runtimeClassCatalog(ctx context.Context, clusterClient client.Client) (runt
 // clusterClient returns the client for the project control plane the request is
 // admitted into.
 func (r *workloadWebhook) clusterClient(ctx context.Context) (client.Client, error) {
-	cluster, err := r.mgr.GetCluster(ctx, multicluster.ClusterName(computewebhook.ClusterNameFromContext(ctx)))
+	project := computewebhook.ClusterNameFromContext(ctx)
+	// Access reviews still use the same client as validation's reads, so use an
+	// uncached client for the whole admission rather than only the catalog lists.
+	if r.readers != nil && project != "" {
+		return r.readers.Client(project)
+	}
+
+	cluster, err := r.mgr.GetCluster(ctx, multicluster.ClusterName(project))
 	if err != nil {
 		return nil, err
 	}
