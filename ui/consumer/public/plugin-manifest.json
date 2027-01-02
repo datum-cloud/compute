@@ -23,13 +23,7 @@
         "path": "/",
         "order": 10,
         "section": "build",
-        "serviceRef": "compute.datumapis.com",
-        "children": [
-          {
-            "title": "Workloads",
-            "path": "/"
-          }
-        ]
+        "serviceRef": "compute.datumapis.com"
       }
     },
     {
