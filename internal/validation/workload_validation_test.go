@@ -34,6 +34,8 @@ const (
 	testCityCodeDFW        = "DFW"
 	testImageNoRegistry    = "nginx:latest"
 	testImageQualified     = "ghcr.io/acme/api:1.4.2"
+	testNetworkA           = "net-a"
+	testNetworkB           = "net-b"
 )
 
 func TestValidateWorkloads(t *testing.T) {
@@ -1030,6 +1032,117 @@ func TestValidateWorkloadSpecUpdate_RuntimeClassNamesTheDefault(t *testing.T) {
 	if got := errs[0].Error(); !strings.Contains(got, `"`+testClassAzurite+`"`) {
 		t.Errorf("refusal should name the class the workload already runs in, got: %s", got)
 	}
+}
+
+func TestValidateWorkloadNetworksUpdate(t *testing.T) {
+	networkPath := field.NewPath("spec", "template", "spec", "networkInterfaces").Index(0).Child("network")
+
+	attachedTo := func(interfaceName string, network networkingv1alpha.NetworkRef) *computev1alpha.Workload {
+		return MakeSandboxWorkload("test", func(w *computev1alpha.Workload) {
+			w.Spec.Template.Spec.NetworkInterfaces[0].Name = interfaceName
+			w.Spec.Template.Spec.NetworkInterfaces[0].Network = network
+		})
+	}
+
+	cases := map[string]struct {
+		oldWorkload    *computev1alpha.Workload
+		workload       *computev1alpha.Workload
+		expectedErrors field.ErrorList
+	}{
+		"unchanged": {
+			oldWorkload: attachedTo("eth0", networkingv1alpha.NetworkRef{Name: testNetworkA}),
+			workload:    attachedTo("eth0", networkingv1alpha.NetworkRef{Name: testNetworkA}),
+		},
+		"namespace filled in with the workload's own": {
+			oldWorkload: attachedTo("eth0", networkingv1alpha.NetworkRef{Name: testNetworkA}),
+			workload:    attachedTo("eth0", networkingv1alpha.NetworkRef{Name: testNetworkA, Namespace: metav1.NamespaceDefault}),
+		},
+		"namespace cleared back to the workload's own": {
+			oldWorkload: attachedTo("eth0", networkingv1alpha.NetworkRef{Name: testNetworkA, Namespace: metav1.NamespaceDefault}),
+			workload:    attachedTo("eth0", networkingv1alpha.NetworkRef{Name: testNetworkA}),
+		},
+		"moved to another network": {
+			oldWorkload: attachedTo("eth0", networkingv1alpha.NetworkRef{Name: testNetworkA}),
+			workload:    attachedTo("eth0", networkingv1alpha.NetworkRef{Name: testNetworkB}),
+			expectedErrors: field.ErrorList{
+				field.Forbidden(networkPath, ""),
+			},
+		},
+		"moved to a network of the same name in another namespace": {
+			oldWorkload: attachedTo("eth0", networkingv1alpha.NetworkRef{Name: testNetworkA}),
+			workload:    attachedTo("eth0", networkingv1alpha.NetworkRef{Name: testNetworkA, Namespace: "other"}),
+			expectedErrors: field.ErrorList{
+				field.Forbidden(networkPath, ""),
+			},
+		},
+		"interface replaced by one of another name on another network": {
+			oldWorkload: attachedTo("eth0", networkingv1alpha.NetworkRef{Name: testNetworkA}),
+			workload:    attachedTo("eth1", networkingv1alpha.NetworkRef{Name: testNetworkB}),
+			expectedErrors: field.ErrorList{
+				field.Forbidden(networkPath, ""),
+			},
+		},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			cmpErrs(t, tc.expectedErrors, validateWorkloadNetworksUpdate(tc.workload, tc.oldWorkload))
+		})
+	}
+}
+
+func TestValidateWorkloadNetworksUpdate_SaysToCreateANewWorkload(t *testing.T) {
+	oldWorkload := MakeSandboxWorkload("test", func(w *computev1alpha.Workload) {
+		w.Spec.Template.Spec.NetworkInterfaces[0].Network = networkingv1alpha.NetworkRef{Name: testNetworkA}
+	})
+	workload := MakeSandboxWorkload("test", func(w *computev1alpha.Workload) {
+		w.Spec.Template.Spec.NetworkInterfaces[0].Network = networkingv1alpha.NetworkRef{Name: testNetworkB}
+	})
+
+	errs := validateWorkloadNetworksUpdate(workload, oldWorkload)
+	if len(errs) != 1 {
+		t.Fatalf("expected the network change to be refused once, got: %v", errs)
+	}
+	got := errs[0].Error()
+	for _, want := range []string{`"default/net-a"`, `"default/net-b"`, "create a new workload"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("refusal should contain %s, got: %s", want, got)
+		}
+	}
+}
+
+func TestValidateWorkloadUpdate_RefusesNetworkChange(t *testing.T) {
+	oldWorkload := MakeSandboxWorkload("test")
+	workload := MakeSandboxWorkload("test", func(w *computev1alpha.Workload) {
+		w.Spec.Template.Spec.NetworkInterfaces[0].Network = networkingv1alpha.NetworkRef{Name: testNetworkB}
+	})
+
+	errs := ValidateWorkloadUpdate(workload, oldWorkload, WorkloadValidationOptions{
+		Client:         newSARClient(),
+		Context:        context.Background(),
+		Workload:       workload,
+		ValidLocations: []string{testCityCodeDFW},
+	})
+	cmpErrs(t, field.ErrorList{
+		field.Forbidden(field.NewPath("spec", "template", "spec", "networkInterfaces").Index(0).Child("network"), ""),
+	}, errs)
+}
+
+func newSARClient() client.Client {
+	scheme := k8sruntime.NewScheme()
+	utilruntime.Must(clientgoscheme.AddToScheme(scheme))
+	return fake.NewClientBuilder().
+		WithScheme(scheme).
+		WithInterceptorFuncs(interceptor.Funcs{
+			Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
+				if sar, ok := obj.(*authorizationv1.SubjectAccessReview); ok {
+					sar.GenerateName = sarGenerateName
+					sar.Status.Allowed = true
+				}
+				return c.Create(ctx, obj, opts...)
+			},
+		}).
+		Build()
 }
 
 // sandboxWorkload builds a minimal workload with the given sandbox containers,
