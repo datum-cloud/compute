@@ -90,8 +90,15 @@ interface RawServiceConsumer {
     displayName: string;
     /** Empty when the gateway couldn't read the project. */
     organizationName: string;
-    organizationDisplayName: string;
+    /** Null when the gateway couldn't read the organization. */
+    organizationDisplayName: string | null;
   };
+}
+
+interface GraphQLFieldError {
+  message: string;
+  path?: (string | number)[];
+  extensions?: { status?: number };
 }
 
 /**
@@ -99,6 +106,10 @@ interface RawServiceConsumer {
  * (`app/modules/graphql/service-consumers.ts`), issued directly against the
  * host's cookie-authed `/api/graphql` proxy — no generated client available
  * to plugin code, so this is a plain, hand-written GraphQL request.
+ *
+ * An error below a root field, such as one organization's display name, leaves
+ * the rest of the data usable, so only an error on the root field or on the
+ * whole request throws.
  */
 async function postGraphQL<T>(query: string, variables: Record<string, unknown>): Promise<T> {
   const res = await fetch('/api/graphql', {
@@ -114,9 +125,13 @@ async function postGraphQL<T>(query: string, variables: Record<string, unknown>)
     // render as "restricted", not a generic failure.
     throw new ApiError(res.status, `GraphQL request failed (${res.status})`);
   }
-  const body = (await res.json()) as { data?: T; errors?: { message: string }[] };
-  if (body.errors?.length) {
-    throw new Error(body.errors[0]?.message ?? 'GraphQL request failed');
+  const body = (await res.json()) as { data?: T; errors?: GraphQLFieldError[] };
+  const fatal = body.errors?.find((e) => (e.path?.length ?? 0) <= 1);
+  if (fatal) {
+    // The gateway answers 200 even when Milo refused the read, and puts Milo's
+    // status here. A 403 has to reach `ErrorOrRestrictedState` as an `ApiError`.
+    const status = fatal.extensions?.status;
+    throw status ? new ApiError(status, fatal.message) : new Error(fatal.message);
   }
   return body.data as T;
 }
@@ -133,7 +148,7 @@ async function fetchServiceConsumers(
   producerProject: string,
   serviceNames: string[]
 ): Promise<RawServiceConsumer[]> {
-  const data = await postGraphQL<{ serviceConsumers?: RawServiceConsumer[] }>(
+  const data = await postGraphQL<{ serviceConsumers?: RawServiceConsumer[] } | null>(
     `
       query FleetHealthConsumers($producerProject: ID!, $serviceNames: [String!]) {
         serviceConsumers(producerProject: $producerProject, serviceNames: $serviceNames) {
@@ -145,7 +160,8 @@ async function fetchServiceConsumers(
     `,
     { producerProject, serviceNames }
   );
-  return data.serviceConsumers ?? [];
+  if (!data?.serviceConsumers) throw new Error('The gateway returned no consumer list');
+  return data.serviceConsumers;
 }
 
 export interface FleetConsumerOrganization {
@@ -285,7 +301,7 @@ async function fetchFleetShape(serviceResourceName: string): Promise<FleetShape>
   return { activeConsumerProjects, locations };
 }
 
-async function fetchFleetHealth(
+export async function fetchFleetHealth(
   queryClient: QueryClient,
   serviceResourceName: string
 ): Promise<FleetHealth> {
